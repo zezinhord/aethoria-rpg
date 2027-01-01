@@ -7,6 +7,7 @@ import {
   type AbilityKey, type AbilityScores, type Character
 } from "./game/character";
 import { resolveCheck } from "./game/dice";
+import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
 
 type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
@@ -14,6 +15,20 @@ type Panel = "journey" | "character" | "inventory" | "world" | "settings";
 const starterText = "A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. Você ainda não conhece os caminhos desta região, nem as pessoas que encontrará nela. A jornada começa com uma escolha.";
 const abilityLabel = (key: AbilityKey) => ABILITIES.find(item => item.key === key)?.label ?? key;
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
+const DEFAULT_MODELS: Record<AIProvider, string> = {
+  openai: "gpt-6.2-sol",
+  gemini: "gemini-3.8-flash",
+  openrouter: "openrouter/free"
+};
+function loadAIConfig(): { provider: AIProvider; model: string } {
+  try {
+    const saved = JSON.parse(localStorage.getItem("aethoria-ai-config") || "{}") as { provider?: string; model?: string };
+    const provider: AIProvider = saved.provider === "openai" || saved.provider === "gemini" || saved.provider === "openrouter" ? saved.provider : "openrouter";
+    return { provider, model: typeof saved.model === "string" && saved.model ? saved.model : DEFAULT_MODELS[provider] };
+  } catch {
+    return { provider: "openrouter", model: DEFAULT_MODELS.openrouter };
+  }
+}
 
 function App() {
   const [campaigns, setCampaigns] = useState<Campaign[]>(() => {
@@ -41,9 +56,17 @@ function App() {
   const [rollMode, setRollMode] = useState<"automatic" | "manual">("automatic");
   const [manualRoll, setManualRoll] = useState("10");
   const [rollAdvantage, setRollAdvantage] = useState<"normal" | "advantage" | "disadvantage">("normal");
+  const [aiConfig, setAiConfig] = useState(loadAIConfig);
+  const [aiApiKey, setAiApiKey] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiVerified, setAiVerified] = useState(false);
+  const [aiNotice, setAiNotice] = useState("");
+  const [aiError, setAiError] = useState("");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
+  useEffect(() => { localStorage.setItem("aethoria-ai-config", JSON.stringify(aiConfig)); }, [aiConfig]);
   useEffect(() => { setEditingCharacter(false); }, [activeId]);
 
   const active = useMemo(() => campaigns.find(c => c.id === activeId) ?? null, [campaigns, activeId]);
@@ -63,11 +86,86 @@ function App() {
     setShowNew(false);
   }
 
-  function sendMessage() {
-    if (!active || !draft.trim()) return;
+  async function sendMessage() {
+    if (!active || !draft.trim() || aiBusy) return;
+    if (!active.character) {
+      setAiError("Crie um personagem antes de iniciar a conversa com o Mestre.");
+      setPanel("character");
+      return;
+    }
+    if (!aiApiKey.trim() || !aiConfig.model.trim()) {
+      setAiError("Configure o provedor, o modelo e a chave de API em Ajustes.");
+      setPanel("settings");
+      return;
+    }
+
     const text = draft.trim();
-    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "player", text }] } : c));
-    setDraft("");
+    setAiBusy(true);
+    setAiError("");
+    setAiNotice("");
+    try {
+      const history = active.messages
+        .filter(message => message.role === "master" || message.role === "player")
+        .slice(-20)
+        .map(message => ({
+          role: message.role === "master" ? "assistant" as const : "user" as const,
+          content: message.text
+        }));
+      const reply = await askAethoriaMaster({
+        config: aiConfig,
+        apiKey: aiApiKey,
+        character: active.character,
+        campaignName: active.name,
+        messages: [...history, { role: "user", content: text }]
+      });
+
+      const responseParts = [reply.narration];
+      if (reply.suggestedActions.length) {
+        responseParts.push("Possibilidades (você pode agir de qualquer outra forma):\n" + reply.suggestedActions.map(action => "• " + action).join("\n"));
+      }
+      if (reply.check) {
+        responseParts.push(`Teste sugerido pelo Mestre: ${abilityLabel(reply.check.ability)} (CD ${reply.check.dc}). ${reply.check.reason} Use o botão Teste para resolver a rolagem; o resultado será calculado pelo sistema.`);
+      }
+      const answer = responseParts.join("\n\n");
+      setCampaigns(current => current.map(c => c.id === active.id ? {
+        ...c,
+        updatedAt: new Date().toISOString(),
+        messages: [...c.messages, { role: "player", text }, { role: "master", text: answer }]
+      } : c));
+      setDraft("");
+      setAiVerified(true);
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "Não foi possível contatar o Mestre. Verifique a conexão e as configurações.");
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function testAIConnection() {
+    setAiNotice("");
+    setAiError("");
+    if (!aiApiKey.trim() || !aiConfig.model.trim()) {
+      setAiError("Informe o modelo e a chave de API antes de testar.");
+      return;
+    }
+    setAiTesting(true);
+    setAiVerified(false);
+    try {
+      await testAethoriaMasterConnection({ config: aiConfig, apiKey: aiApiKey });
+      setAiVerified(true);
+      setAiNotice("Conexão confirmada. O Mestre está pronto para narrar.");
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "O teste de conexão falhou.");
+    } finally {
+      setAiTesting(false);
+    }
+  }
+
+  function changeAIProvider(provider: AIProvider) {
+    setAiConfig({ provider, model: DEFAULT_MODELS[provider] });
+    setAiVerified(false);
+    setAiNotice("");
+    setAiError("");
   }
 
   function deleteCampaign(id: string) {
@@ -169,7 +267,7 @@ function App() {
     </aside>
 
     <section className="main-area">
-      <header className="topbar"><button className="icon-btn menu-btn" onClick={() => setMobileMenu(true)}><BookOpen size={19}/></button><div className="top-title">{active ? active.name : "Suas campanhas"}</div><span className="online-dot"/><span className="top-status">Mestre não conectado</span></header>
+      <header className="topbar"><button className="icon-btn menu-btn" onClick={() => setMobileMenu(true)}><BookOpen size={19}/></button><div className="top-title">{active ? active.name : "Suas campanhas"}</div><span className={aiVerified ? "online-dot connected" : "online-dot"}/><span className="top-status">{aiBusy ? "Mestre pensando…" : aiVerified ? "Mestre conectado" : "Mestre não conectado"}</span></header>
       {!active ? <div className="welcome">
         <div className="hero-symbol"><Sparkles size={30}/></div>
         <p className="eyebrow">UM MUNDO À SUA ESPERA</p><h1>Suas histórias<br/><em>começam aqui.</em></h1>
@@ -181,8 +279,9 @@ function App() {
         {panel === "journey" && <div className="journey">
           <div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
-          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => setShowRoll(true)} disabled={!active.character} title={active.character ? "Realizar teste de atributo" : "Crie um personagem primeiro"}><Dices size={17}/><span>Teste</span></button><button className="send-btn" onClick={sendMessage} disabled={!draft.trim()}><Send size={18}/></button></div></div>
-          <p className="composer-hint">Enter para enviar · Shift + Enter para nova linha · Mestre de IA ainda não conectado</p>
+          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => setShowRoll(true)} disabled={!active.character || aiBusy} title={active.character ? "Realizar teste de atributo" : "Crie um personagem primeiro"}><Dices size={17}/><span>Teste</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
+          {aiError && <p className="composer-error">{aiError}</p>}
+          <p className="composer-hint">{aiBusy ? "O Mestre está consultando a Trama…" : "Enter para enviar · Shift + Enter para nova linha · Narração exige conexão com a internet"}</p>
         </div>}
 
         {panel === "character" && <div className="character-page">
@@ -241,7 +340,30 @@ function App() {
 
         {panel === "inventory" && <div className="placeholder-panel"><Backpack size={30}/><h2>Inventário</h2><p>Equipamentos, itens, moedas e carga da personagem serão exibidos aqui.</p></div>}
         {panel === "world" && <div className="placeholder-panel"><Map size={30}/><h2>O mundo de Aethoria</h2><p>Mapa, locais descobertos, diário e missões da campanha.</p></div>}
-        {panel === "settings" && <div className="placeholder-panel"><Settings size={30}/><h2>Configurações</h2><p>Provedores de IA, modelo, preferências de rolagem e opções da campanha.</p></div>}
+        {panel === "settings" && <div className="settings-page">
+          <div className="settings-heading"><p className="eyebrow">CONFIGURAÇÃO DO MESTRE</p><h2>Conectar Mestre de IA</h2><p>Escolha um provedor e um modelo. As configurações do modelo são salvas neste aparelho; a chave permanece apenas na memória desta sessão.</p></div>
+          <section className="settings-card">
+            <label className="field">Provedor de IA
+              <select value={aiConfig.provider} onChange={e => changeAIProvider(e.target.value as AIProvider)}>
+                <option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option>
+              </select>
+            </label>
+            <label className="field">Identificador do modelo
+              <input value={aiConfig.model} onChange={e => { setAiConfig(current => ({ ...current, model: e.target.value })); setAiVerified(false); setAiNotice(""); }} placeholder="Informe o identificador exato do modelo" autoCapitalize="none" autoCorrect="off"/>
+            </label>
+            <label className="field">Chave de API
+              <input type="password" value={aiApiKey} onChange={e => { setAiApiKey(e.target.value); setAiVerified(false); setAiNotice(""); }} placeholder="Cole sua chave de API aqui" autoComplete="off" autoCapitalize="none" autoCorrect="off"/>
+            </label>
+            <div className="settings-actions"><button className="primary-btn" onClick={() => void testAIConnection()} disabled={aiTesting || aiBusy || !aiApiKey.trim() || !aiConfig.model.trim()}>{aiTesting ? "Testando conexão…" : "Testar conexão"}</button></div>
+            {aiNotice && <p className="settings-success">{aiNotice}</p>}
+            {aiError && <p className="settings-error">{aiError}</p>}
+          </section>
+          <section className="security-note"><Shield size={18}/><div><strong>Sobre a segurança da chave</strong><p>A chave não é enviada ao GitHub nem gravada no armazenamento local do app. Ela é usada diretamente no pedido ao provedor e desaparece ao fechar ou recarregar o aplicativo. Ainda assim, chaves usadas em aplicativos clientes podem ser inspecionadas durante a execução. Use limites de gasto e uma chave exclusiva para o Aethoria. Para proteção real, a arquitetura futura deve usar um servidor intermediário.</p></div></section>
+          <section className="settings-card settings-help"><h3>Modelos de referência</h3>
+            <p><strong>OpenAI:</strong> gpt-6.2-sol</p><p><strong>Gemini:</strong> gemini-3.8-flash</p><p><strong>OpenRouter:</strong> openrouter/free</p>
+            <small>Os catálogos e permissões dos modelos podem mudar. Você pode substituir o identificador acima por outro disponível na sua conta.</small>
+          </section>
+        </div>}
       </>}
     </section>
 
