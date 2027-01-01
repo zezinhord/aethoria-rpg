@@ -1,21 +1,47 @@
 # Aethoria
 
-RPG solo de fantasia para Android, com experiência de Mestre de IA inspirada em jogos narrativos por chat.
+RPG solo de fantasia para Android, com experiência narrativa por chat e Mestre de IA configurável.
 
-## Estado atual
+## Estado do projeto
 
-Versão inicial 0.1: estrutura React + TypeScript + Vite + Capacitor, interface responsiva, criação local de campanhas e histórico de mensagens do jogador.
+A base Android compila via GitHub Actions. A versão atual reúne:
 
-**A integração com provedores de IA, ficha D&D, inventário funcional e sincronização ainda não estão implementados.**
+- Criação e salvamento local de campanhas.
+- Criação e edição de personagem com regras de atributos D&D 5e / Point Buy.
+- Motor d20 com rolagem automática ou manual, vantagem, desvantagem e registro de resultados.
+- Mestre de IA integrado ao chat, com adaptadores para OpenAI, Google Gemini e OpenRouter.
+- Resposta estruturada validada pelo aplicativo (narração, sugestões e pedido opcional de teste).
+- O motor de regras continua sendo a autoridade sobre resultados e estado mecânico.
+
+Ainda em desenvolvimento: inventário completo, mapa interativo, progressão mecânica abrangente, persistência estruturada/SQLite, testes automatizados e sincronização em nuvem.
 
 ## Tecnologias
 
 - React + TypeScript + Vite
-- Capacitor para Android
+- Capacitor 7 para Android
 - Lucide React
-- Persistência local inicial via localStorage (temporária; será substituída por armazenamento estruturado)
+- Persistência local temporária via `localStorage`
 
-## Desenvolvimento
+## Configuração do Mestre de IA
+
+No aplicativo, abra **Ajustes → Conectar Mestre de IA**:
+
+1. Selecione OpenAI, Google Gemini ou OpenRouter.
+2. Informe o identificador de um modelo habilitado na sua conta.
+3. Cole sua chave de API e toque em **Testar conexão**.
+4. A chave fica somente na memória da sessão e não é gravada em `localStorage` nem enviada ao GitHub. Ela será perdida ao fechar ou recarregar o app.
+
+Identificadores de referência (confirme disponibilidade e acesso na sua conta):
+
+- OpenAI: `gpt-6.2-sol`
+- Gemini: `gemini-3.8-flash`
+- OpenRouter: `openrouter/free` (roteador gratuito; escolhe um modelo gratuito disponível e pode ter limites de uso/latência).
+
+**Segurança:** uma chave usada por um aplicativo cliente pode ser inspecionada durante a execução ou extraída do ambiente do aparelho. Não use uma chave de produção ou com permissões amplas. Para distribuição pública, a arquitetura recomendada é um backend intermediário com autenticação, limites de uso e proteção de segredos. O repositório está público; nunca faça commit de chaves.
+
+O CapacitorHttp está habilitado no Android para que chamadas HTTP usem a pilha nativa, evitando bloqueios CORS do WebView. Em execução no navegador comum, as chamadas diretas ainda dependem das políticas CORS de cada provedor.
+
+## Desenvolvimento web
 
 ```bash
 npm install
@@ -28,20 +54,21 @@ npm run dev
 npm run build
 ```
 
-## Android
-
-Após instalar as dependências:
+## Android local
 
 ```bash
 npx cap add android
 npm run android:sync
 ```
 
-O projeto utilizará GitHub Actions para gerar APKs sem exigir compilação local no computador do jogador.
+## APK pelo GitHub Actions
 
-## Princípios
+O workflow `.github/workflows/android-apk.yml` compila o app e publica o artefato `aethoria-debug-apk` na execução do GitHub Actions. Baixe o ZIP do artefato, extraia o APK e instale no Android. A compilação aprovada não substitui o teste funcional em aparelho físico.
 
-- O motor de regras controla o estado mecânico do jogo.
-- O Mestre de IA narra e interpreta, sem alterar fichas arbitrariamente.
-- Campanhas precisam preservar histórico e continuidade.
-- Chaves de API não devem ser incluídas no repositório nem no APK.
+## Princípios de arquitetura
+
+- O motor determinístico controla atributos, testes e estado persistente.
+- O Mestre de IA narra, interpreta NPCs e sugere testes; não altera diretamente a ficha.
+- Respostas do modelo passam por validação antes de entrar no diário.
+- Campanhas preservam histórico local; narrativa gerada exige internet.
+- Nenhuma chave de API deve ser incluída no repositório ou embutida no APK.
