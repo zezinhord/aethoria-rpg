@@ -40,4 +40,3 @@ export function spellSlots(c:string,l:number,spellLevel=1):number {
  return 0;
 }
 export function canLearnSpell(c:string,l:number,s:Spell):boolean {return s.classes.includes(c)&&(s.level===0||s.level<=maximumSpellLevel(c,l))&&maximumSpellLevel(c,l)>0;}
-export function canLearnSpell(c:string,l:number,s:Spell):boolean{if(!s.classes.includes(c))return false;if(s.level===0)return true;if(["Paladino","Patrulheiro"].includes(c))return l>=2;return s.level===1&&spellSlots(c,l,1)>0;}
