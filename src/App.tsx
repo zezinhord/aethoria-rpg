@@ -15,7 +15,7 @@ import { createSceneIllustration, loadSceneIllustration } from "./game/illustrat
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
 type Panel = "journey" | "character" | "inventory" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
@@ -164,7 +164,7 @@ function App() {
     try {
       const history = active.messages
         .filter(message => message.role === "master" || message.role === "player" || message.role === "roll")
-        .slice(-20)
+        .slice(-40)
         .map(message => ({
           role: message.role === "master" ? "assistant" as const : "user" as const,
           content: message.role === "roll"
@@ -219,6 +219,19 @@ function App() {
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "Não foi possível gerar a ilustração.");
     } finally { setImageBusyIndex(null); }
+  }
+
+  async function illustrateCharacter() {
+    if (!active?.character || !aiApiKey.trim() || imageBusyIndex !== null) return;
+    if (aiConfig.provider !== "openai") { setAiError("A geração de retratos nesta versão usa a API de imagens da OpenAI. Selecione OpenAI em Ajustes."); return; }
+    setImageBusyIndex(-1);
+    setAiError("");
+    try {
+      const c = active.character;
+      const imageId = await createSceneIllustration(aiApiKey, `Retrato de personagem para um RPG de fantasia sombria medieval: ${c.name}, ${c.species}, classe ${c.className}, antecedente ${c.background}. Figurino, armas e acessórios coerentes com a identidade e a classe; expressão natural; composição de retrato de corpo inteiro, arte conceitual cinematográfica original, sem texto ou moldura.`);
+      setCampaigns(current => current.map(campaign => campaign.id === active.id ? { ...campaign, portraitId: imageId, updatedAt: new Date().toISOString() } : campaign));
+    } catch (error) { setAiError(error instanceof Error ? error.message : "Não foi possível gerar o retrato."); }
+    finally { setImageBusyIndex(null); }
   }
 
   async function testAIConnection() {
@@ -535,7 +548,8 @@ function App() {
         {panel === "character" && <div className="character-page">
           {aiError && <p className="composer-error">{aiError}</p>}
           {!editingCharacter && active.character ? <div className="character-sheet">
-            <div className="character-title-row"><div><p className="eyebrow">FICHA DE AVENTUREIRO · NÍVEL {active.character.level}</p><h2>{active.character.name}</h2><p className="character-subtitle">{active.character.species} · {active.character.className} · {active.character.background}</p></div><button className="secondary-btn" onClick={beginCharacterEdit}><Pencil size={15}/> Editar</button></div>
+            <div className="character-title-row"><div><p className="eyebrow">FICHA DE AVENTUREIRO · NÍVEL {active.character.level}</p><h2>{active.character.name}</h2><p className="character-subtitle">{active.character.species} · {active.character.className} · {active.character.background}</p></div><div className="character-actions"><button className="secondary-btn" onClick={() => void illustrateCharacter()} disabled={imageBusyIndex !== null || !aiApiKey.trim()}>{imageBusyIndex === -1 ? "Gerando retrato…" : active.portraitId ? "Refazer retrato" : "Gerar retrato"}</button><button className="secondary-btn" onClick={beginCharacterEdit}><Pencil size={15}/> Editar</button></div></div>
+            {active.portraitId && <StoredSceneImage imageId={active.portraitId}/>}
             <div className="identity-grid">
               <div><span>ESPÉCIE</span><strong>{active.character.species}</strong></div>
               <div><span>CLASSE</span><strong>{active.character.className}</strong></div>
