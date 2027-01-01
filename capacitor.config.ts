@@ -4,7 +4,12 @@ const config: CapacitorConfig = {
   appId: "com.aethoria.rpg",
   appName: "Aethoria",
   webDir: "dist",
-  bundledWebRuntime: false
+  bundledWebRuntime: false,
+  plugins: {
+    CapacitorHttp: {
+      enabled: true
+    }
+  }
 };
 
 export default config;
