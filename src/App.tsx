@@ -9,7 +9,9 @@ import {
 import { resolveCheck } from "./game/dice";
 import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
 
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null };
+type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean };
+type Currency = { pc: number; pp: number; po: number };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
 
 const starterText = "A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. Você ainda não conhece os caminhos desta região, nem as pessoas que encontrará nela. A jornada começa com uma escolha.";
@@ -63,6 +65,11 @@ function App() {
   const [aiVerified, setAiVerified] = useState(false);
   const [aiNotice, setAiNotice] = useState("");
   const [aiError, setAiError] = useState("");
+  const [itemName, setItemName] = useState("");
+  const [itemCategory, setItemCategory] = useState("Equipamento");
+  const [itemQuantity, setItemQuantity] = useState("1");
+  const [itemWeight, setItemWeight] = useState("0");
+  const [itemDescription, setItemDescription] = useState("");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -76,6 +83,9 @@ function App() {
   const selectedClass = classDetails(className);
   const selectedSpecies = speciesDetails(species);
   const selectedBackground = backgroundDetails(background);
+  const inventoryItems = active?.inventory ?? [];
+  const currency = active?.currency ?? { pc: 0, pp: 0, po: 0 };
+  const totalWeight = inventoryItems.reduce((sum, item) => sum + item.quantity * item.weight, 0);
 
   function createCampaign() {
     const id = crypto.randomUUID();
@@ -228,6 +238,60 @@ function App() {
     setEditingCharacter(false);
   }
 
+  function addInventoryItem() {
+    if (!active || !itemName.trim()) return;
+    const quantity = Number(itemQuantity);
+    const weight = Number(itemWeight);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999 || !Number.isFinite(weight) || weight < 0 || weight > 999) return;
+    const item: InventoryItem = {
+      id: crypto.randomUUID(),
+      name: itemName.trim(),
+      category: itemCategory,
+      quantity,
+      weight,
+      description: itemDescription.trim(),
+      equipped: false
+    };
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c,
+      inventory: [...(c.inventory ?? []), item],
+      updatedAt: new Date().toISOString()
+    } : c));
+    setItemName("");
+    setItemQuantity("1");
+    setItemWeight("0");
+    setItemDescription("");
+  }
+
+  function updateItem(id: string, patch: Partial<InventoryItem>) {
+    if (!active) return;
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c,
+      inventory: (c.inventory ?? []).map(item => item.id === id ? { ...item, ...patch } : item),
+      updatedAt: new Date().toISOString()
+    } : c));
+  }
+
+  function removeItem(id: string) {
+    if (!active) return;
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c,
+      inventory: (c.inventory ?? []).filter(item => item.id !== id),
+      updatedAt: new Date().toISOString()
+    } : c));
+  }
+
+  function updateCurrency(coin: keyof Currency, value: string) {
+    if (!active) return;
+    const amount = Number(value);
+    if (!Number.isInteger(amount) || amount < 0 || amount > 999999) return;
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c,
+      currency: { ...(c.currency ?? { pc: 0, pp: 0, po: 0 }), [coin]: amount },
+      updatedAt: new Date().toISOString()
+    } : c));
+  }
+
   function performRoll() {
     if (!active?.character) return;
     const dc = Number(rollDC);
@@ -347,7 +411,44 @@ function App() {
           </div>}
           </div>}
 
-        {panel === "inventory" && <div className="placeholder-panel"><Backpack size={30}/><h2>Inventário</h2><p>Equipamentos, itens, moedas e carga da personagem serão exibidos aqui.</p></div>}
+        {panel === "inventory" && (!active ? <div className="placeholder-panel"><Backpack size={30}/><h2>Inventário</h2><p>Crie ou selecione uma campanha para organizar seus itens.</p></div> : <div className="inventory-page">
+          <div className="inventory-heading"><div><p className="eyebrow">RECURSOS DA JORNADA</p><h2>Inventário</h2><p>Itens e moedas ficam salvos separadamente em cada campanha.</p></div><div className="inventory-weight"><Backpack size={18}/><strong>{totalWeight.toFixed(2)} kg</strong><small>carga transportada</small></div></div>
+          <section className="inventory-wallet">
+            <div className="inventory-section-title"><h3>Moedas</h3><small>1 PO = 10 PP = 100 PC</small></div>
+            <div className="currency-grid">
+              <label className="field">Ouro (PO)<input type="number" min="0" max="999999" value={currency.po} onChange={e => updateCurrency("po", e.target.value)}/></label>
+              <label className="field">Prata (PP)<input type="number" min="0" max="999999" value={currency.pp} onChange={e => updateCurrency("pp", e.target.value)}/></label>
+              <label className="field">Cobre (PC)<input type="number" min="0" max="999999" value={currency.pc} onChange={e => updateCurrency("pc", e.target.value)}/></label>
+            </div>
+          </section>
+          <section className="inventory-add">
+            <div className="inventory-section-title"><h3>Adicionar item</h3><small>Armas, armaduras, consumíveis ou objetos</small></div>
+            <div className="inventory-form-grid">
+              <label className="field item-name-field">Nome do item<input value={itemName} onChange={e => setItemName(e.target.value)} maxLength={64} placeholder="Ex.: Espada curta"/></label>
+              <label className="field">Categoria<select value={itemCategory} onChange={e => setItemCategory(e.target.value)}><option>Equipamento</option><option>Arma</option><option>Armadura</option><option>Consumível</option><option>Ferramenta</option><option>Material</option><option>Missão</option><option>Outro</option></select></label>
+              <label className="field">Quantidade<input type="number" min="1" max="999" value={itemQuantity} onChange={e => setItemQuantity(e.target.value)}/></label>
+              <label className="field">Peso por unidade (kg)<input type="number" min="0" max="999" step="0.05" value={itemWeight} onChange={e => setItemWeight(e.target.value)}/></label>
+              <label className="field item-description-field">Descrição (opcional)<input value={itemDescription} onChange={e => setItemDescription(e.target.value)} maxLength={180} placeholder="Detalhes, origem ou observações"/></label>
+            </div>
+            <button className="primary-btn inventory-add-btn" onClick={addInventoryItem} disabled={!itemName.trim() || !Number.isInteger(Number(itemQuantity)) || Number(itemQuantity)<1 || Number(itemQuantity)>999 || !Number.isFinite(Number(itemWeight)) || Number(itemWeight)<0 || Number(itemWeight)>999}><Plus size={16}/> Adicionar ao inventário</button>
+          </section>
+          <section className="inventory-list-section">
+            <div className="inventory-section-title"><h3>Itens carregados</h3><small>{inventoryItems.length} {inventoryItems.length === 1 ? "tipo de item" : "tipos de item"}</small></div>
+            {inventoryItems.length === 0 ? <div className="inventory-empty"><Backpack size={25}/><p>Seu inventário está vazio.</p><small>Adicione o primeiro item acima.</small></div> : <div className="inventory-list">
+              {inventoryItems.map(item => <article className="inventory-item" key={item.id}>
+                <div className="inventory-item-main"><div className="inventory-item-title"><strong>{item.name}</strong>{item.equipped && <span className="equipped-tag">Equipado</span>}</div><small>{item.category} · {(item.weight * item.quantity).toFixed(2)} kg</small>{item.description && <p>{item.description}</p>}</div>
+                <div className="inventory-item-controls">
+                  <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.max(1, item.quantity - 1) })} disabled={item.quantity <= 1} aria-label="Diminuir quantidade"><Minus size={14}/></button>
+                  <span>{item.quantity}</span>
+                  <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.min(999, item.quantity + 1) })} disabled={item.quantity >= 999} aria-label="Aumentar quantidade"><Plus size={14}/></button>
+                  <button className={item.equipped ? "equip-btn active" : "equip-btn"} onClick={() => updateItem(item.id, { equipped: !item.equipped })}>{item.equipped ? "Desequipar" : "Equipar"}</button>
+                  <button className="remove-item-btn" onClick={() => removeItem(item.id)} aria-label="Remover item"><X size={15}/></button>
+                </div>
+              </article>)}
+            </div>}
+          </section>
+          <p className="inventory-footnote">O inventário é um registro manual nesta versão. O Mestre de IA ainda não adiciona nem remove itens automaticamente; isso evita alterações não autorizadas na ficha.</p>
+        </div>) }
         {panel === "world" && <div className="placeholder-panel"><Map size={30}/><h2>O mundo de Aethoria</h2><p>Mapa, locais descobertos, diário e missões da campanha.</p></div>}
         {panel === "settings" && <div className="settings-page">
           <div className="settings-heading"><p className="eyebrow">CONFIGURAÇÃO DO MESTRE</p><h2>Conectar Mestre de IA</h2><p>Escolha um provedor e um modelo. As configurações do modelo são salvas neste aparelho; a chave permanece apenas na memória desta sessão.</p></div>
