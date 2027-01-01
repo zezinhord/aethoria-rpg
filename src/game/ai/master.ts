@@ -156,12 +156,15 @@ async function requestOpenAICompatible(
   messages: MasterChatMessage[],
   system: string
 ): Promise<string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Authorization": `Bearer ${apiKey}`
+  };
+  if (provider === "openrouter") headers["X-Title"] = "Aethoria RPG";
+
   const response = await fetch(PROVIDER_URLS[provider], {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${apiKey}`
-    },
+    headers,
     body: JSON.stringify({
       model: config.model,
       messages: [
