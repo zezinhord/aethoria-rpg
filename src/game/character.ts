@@ -67,6 +67,7 @@ export type Character = {
   xp?: number;
   currentHp?: number;
   maxHp?: number;
+  hitDiceUsed?: number;
   baseScores: AbilityScores;
   bonusPrimary: AbilityKey;
   bonusSecondary: AbilityKey;
