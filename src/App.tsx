@@ -12,7 +12,7 @@ import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; setupComplete?: boolean };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
@@ -109,6 +109,8 @@ function App() {
   const inventoryItems = active?.inventory ?? [];
   const currency = active?.currency ?? { pc: 0, pp: 0, po: 0 };
   const totalWeight = inventoryItems.reduce((sum, item) => sum + item.quantity * item.weight, 0);
+  const carryingCapacity = active?.character ? active.character.scores.forca * 15 * 0.45359237 : 0;
+  const remainingCapacity = Math.max(0, carryingCapacity - totalWeight);
   const equippedArmor = inventoryItems.find(item => item.equipped && item.category === "Armadura" && typeof item.armorBase === "number");
   const equippedAcBonus = inventoryItems.filter(item => item.equipped).reduce((sum, item) => sum + (item.acBonus ?? 0), 0);
   const dexterityModifier = active?.character ? abilityModifier(active.character.scores.destreza) : 0;
@@ -179,6 +181,7 @@ function App() {
       setCampaigns(current => current.map(c => c.id === active.id ? {
         ...c,
         updatedAt: new Date().toISOString(),
+        pendingCheck: reply.check,
         messages: [...c.messages, { role: "player", text }, { role: "master", text: answer }]
       } : c));
       setDraft("");
@@ -271,9 +274,19 @@ function App() {
   }
 
   function addCatalogItem(template: Omit<InventoryItem, "id">) {
-    if (!active) return;
-    const item: InventoryItem = { ...template, id: crypto.randomUUID(), equipped: false };
-    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, inventory: [...(c.inventory ?? []), item], updatedAt: new Date().toISOString() } : c));
+    if (!active?.character) return;
+    const currentItems = active.inventory ?? [];
+    const existing = currentItems.find(item => item.name === template.name && item.category === template.category && item.weight === template.weight && item.description === template.description);
+    const addedWeight = template.quantity * template.weight;
+    if (totalWeight + addedWeight > carryingCapacity) {
+      setAiError(`Carga excedida. Capacidade: ${carryingCapacity.toFixed(2)} kg; disponível: ${remainingCapacity.toFixed(2)} kg.`);
+      return;
+    }
+    const nextInventory = existing
+      ? currentItems.map(item => item.id === existing.id ? { ...item, quantity: item.quantity + template.quantity } : item)
+      : [...currentItems, { ...template, id: crypto.randomUUID(), equipped: false }];
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, inventory: nextInventory, updatedAt: new Date().toISOString() } : c));
+    setAiError("");
   }
 
   function addInventoryItem() {
@@ -281,6 +294,11 @@ function App() {
     const quantity = Number(itemQuantity);
     const weight = Number(itemWeight);
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999 || !Number.isFinite(weight) || weight < 0 || weight > 999) return;
+    if (!active.character) { setAiError("Crie o personagem antes de calcular a capacidade de carga."); return; }
+    if (totalWeight + quantity * weight > carryingCapacity) {
+      setAiError(`Carga excedida. Capacidade: ${carryingCapacity.toFixed(2)} kg; disponível: ${remainingCapacity.toFixed(2)} kg.`);
+      return;
+    }
     const item: InventoryItem = {
       id: crypto.randomUUID(),
       name: itemName.trim(),
@@ -344,13 +362,15 @@ function App() {
     } : c));
   }
 
-  function performRoll() {
-    if (!active?.character) return;
-    const dc = Number(rollDC);
+  async function performRoll() {
+    if (!active?.character || !active.pendingCheck || aiBusy) return;
+    const requestedCheck = active.pendingCheck;
+    const dc = requestedCheck.dc;
     const manualValue = Number(manualRoll);
     if (!Number.isInteger(dc) || dc < 1 || dc > 30) return;
     if (rollMode === "manual" && (!Number.isInteger(manualValue) || manualValue < 1 || manualValue > 20)) return;
-    const modifier = abilityModifier(active.character.scores[rollAbility]);
+    const ability = requestedCheck.ability;
+    const modifier = abilityModifier(active.character.scores[ability]);
     const result = resolveCheck({
       mode: rollMode,
       manualValue,
@@ -361,13 +381,35 @@ function App() {
     });
     const dice = result.dice.length === 2 ? `[${result.dice.join(", ")}] → ${result.selected}` : `[${result.selected}]`;
     const outcome = result.success ? "SUCESSO" : "FALHA";
-    const message = `Teste de ${abilityLabel(rollAbility)} contra CD ${dc}: d20 ${dice} + modificador ${signed(result.abilityModifier)} + proficiência ${signed(result.proficiencyBonus)} = ${result.total}. ${outcome}.`;
+    const message = `RESULTADO OFICIAL DO TESTE SOLICITADO PELO MESTRE: ${abilityLabel(ability)} contra CD ${dc}: d20 ${dice} + modificador ${signed(result.abilityModifier)} + proficiência ${signed(result.proficiencyBonus)} = ${result.total}. ${outcome}. O teste foi resolvido uma única vez; não solicite nova rolagem para a mesma ação.`;
     setCampaigns(current => current.map(c => c.id === active.id ? {
       ...c,
       updatedAt: new Date().toISOString(),
+      pendingCheck: null,
       messages: [...c.messages, { role: "roll", text: message }]
     } : c));
     setShowRoll(false);
+    setAiBusy(true);
+    setAiError("");
+    try {
+      const history = [...active.messages, { role: "roll" as const, text: message }]
+        .slice(-20)
+        .map(entry => ({
+          role: entry.role === "master" ? "assistant" as const : "user" as const,
+          content: entry.role === "roll"
+            ? "[RESULTADO OFICIAL DO MOTOR DE REGRAS — narre agora o sucesso ou fracasso e suas consequências; não peça outra rolagem para esta mesma ação]: " + entry.text
+            : entry.text
+        }));
+      const reply = await askAethoriaMaster({ config: aiConfig, apiKey: aiApiKey, character: active.character, campaignName: active.name, messages: history });
+      const responseParts = [reply.narration];
+      if (reply.suggestedActions.length) responseParts.push("Possibilidades (você pode agir de qualquer outra forma):\\n" + reply.suggestedActions.map(action => "• " + action).join("\\n"));
+      if (reply.check) responseParts.push(`Novo teste solicitado: ${abilityLabel(reply.check.ability)} (CD ${reply.check.dc}). ${reply.check.reason} Use o botão Teste para resolver.`);
+      setCampaigns(current => current.map(c => c.id === active.id ? { ...c, updatedAt: new Date().toISOString(), pendingCheck: reply.check, messages: [...c.messages, { role: "master", text: responseParts.join("\\n\\n") }] } : c));
+    } catch (error) {
+      setAiError(error instanceof Error ? `O resultado foi salvo, mas o Mestre não conseguiu narrar a consequência: ${error.message}` : "O resultado foi salvo, mas não foi possível obter a reação do Mestre.");
+    } finally {
+      setAiBusy(false);
+    }
   }
 
   const nav = [
@@ -402,7 +444,7 @@ function App() {
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
         {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
-          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => setShowRoll(true)} disabled={!active.character || aiBusy} title={active.character ? "Realizar teste de atributo" : "Crie um personagem primeiro"}><Dices size={17}/><span>Teste</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
+          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
           <p className="composer-hint">{aiBusy ? "O Mestre está consultando a Trama…" : "Enter para enviar · Shift + Enter para nova linha · Narração exige conexão com a internet"}</p>
         </>}</div>}
@@ -463,7 +505,7 @@ function App() {
           </div>}
 
         {panel === "inventory" && (!active ? <div className="placeholder-panel"><Backpack size={30}/><h2>Inventário</h2><p>Crie ou selecione uma campanha para organizar seus itens.</p></div> : <div className="inventory-page">
-          <div className="inventory-heading"><div><p className="eyebrow">RECURSOS DA JORNADA</p><h2>Inventário</h2><p>Itens e moedas ficam salvos separadamente em cada campanha.</p></div><div className="inventory-weight"><Backpack size={18}/><strong>{totalWeight.toFixed(2)} kg</strong><small>carga transportada</small></div></div>
+          <div className="inventory-heading"><div><p className="eyebrow">RECURSOS DA JORNADA</p><h2>Inventário</h2><p>Itens e moedas ficam salvos separadamente em cada campanha.</p><small>Capacidade baseada na Força: {active.character ? `${carryingCapacity.toFixed(2)} kg` : "crie um personagem"} · disponível: {remainingCapacity.toFixed(2)} kg</small></div><div className="inventory-weight"><Backpack size={18}/><strong>{totalWeight.toFixed(2)} / {carryingCapacity.toFixed(2)} kg</strong><small>carga · capacidade máxima</small></div></div>
           <section className="inventory-wallet">
             <div className="inventory-section-title"><h3>Moedas</h3><small>1 PO = 10 PP = 100 PC</small></div>
             <div className="currency-grid">
@@ -474,7 +516,7 @@ function App() {
           </section>
           <section className="inventory-add">
             <div className="inventory-section-title"><h3>Adicionar item</h3><small>Armas, armaduras, consumíveis ou objetos</small></div>
-<div className="catalog-section"><div className="inventory-section-title"><h3>Catálogo de equipamentos</h3><small>Itens com dados de jogo prontos para adicionar</small></div><div className="catalog-grid">{ITEM_CATALOG.map((entry, index) => <article className="catalog-item" key={entry.name}><div><strong>{entry.name}</strong><small>{entry.category} · {entry.weight} kg{entry.damage ? ` · ${entry.damage}` : ""}{entry.armorBase ? ` · CA ${entry.armorBase}` : ""}{entry.acBonus ? ` · +${entry.acBonus} CA` : ""}</small><p>{entry.description}</p></div><button className="secondary-btn" onClick={() => addCatalogItem(entry)}>Adicionar</button></article>)}</div></div>            <div className="inventory-form-grid">
+<div className="catalog-section"><div className="inventory-section-title"><h3>Catálogo de equipamentos</h3><small>Itens com dados de jogo prontos para adicionar</small></div><div className="catalog-grid">{ITEM_CATALOG.map((entry, index) => <article className="catalog-item" key={entry.name}><div><strong>{entry.name}</strong><small>{entry.category} · {entry.weight} kg{entry.damage ? ` · ${entry.damage}` : ""}{entry.armorBase ? ` · CA ${entry.armorBase}` : ""}{entry.acBonus ? ` · +${entry.acBonus} CA` : ""}</small><p>{entry.description}</p></div><button className="secondary-btn" onClick={() => addCatalogItem(entry)} disabled={!active.character || totalWeight + entry.weight > carryingCapacity}>Adicionar</button></article>)}</div></div>            <div className="inventory-form-grid">
               <label className="field item-name-field">Nome do item<input value={itemName} onChange={e => setItemName(e.target.value)} maxLength={64} placeholder="Ex.: Espada curta"/></label>
               <label className="field">Categoria<select value={itemCategory} onChange={e => setItemCategory(e.target.value)}><option>Equipamento</option><option>Arma</option><option>Armadura</option><option>Consumível</option><option>Ferramenta</option><option>Material</option><option>Missão</option><option>Outro</option></select></label>
               <label className="field">Quantidade<input type="number" min="1" max="999" value={itemQuantity} onChange={e => setItemQuantity(e.target.value)}/></label>
@@ -484,7 +526,7 @@ function App() {
               <label className="field">Bônus de CA<input type="number" min="0" max="10" value={itemAcBonus} onChange={e => setItemAcBonus(e.target.value)}/></label>
               <label className="field item-description-field">Descrição (opcional)<input value={itemDescription} onChange={e => setItemDescription(e.target.value)} maxLength={180} placeholder="Detalhes, origem ou observações"/></label>
             </div>
-            <button className="primary-btn inventory-add-btn" onClick={addInventoryItem} disabled={!itemName.trim() || !Number.isInteger(Number(itemQuantity)) || Number(itemQuantity)<1 || Number(itemQuantity)>999 || !Number.isFinite(Number(itemWeight)) || Number(itemWeight)<0 || Number(itemWeight)>999}><Plus size={16}/> Adicionar ao inventário</button>
+            <button className="primary-btn inventory-add-btn" onClick={addInventoryItem} disabled={!active.character || !itemName.trim() || !Number.isInteger(Number(itemQuantity)) || Number(itemQuantity)<1 || Number(itemQuantity)>999 || !Number.isFinite(Number(itemWeight)) || Number(itemWeight)<0 || Number(itemWeight)>999 || totalWeight + Number(itemQuantity) * Number(itemWeight) > carryingCapacity}><Plus size={16}/> Adicionar ao inventário</button>
           </section>
           <section className="inventory-list-section">
             <div className="inventory-section-title"><h3>Itens carregados</h3><small>{inventoryItems.length} {inventoryItems.length === 1 ? "tipo de item" : "tipos de item"}</small></div>
@@ -540,15 +582,15 @@ function App() {
     {showNew && <div className="modal-backdrop" onClick={() => setShowNew(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close icon-btn" onClick={() => setShowNew(false)}><X size={18}/></button><p className="eyebrow">NOVA JORNADA</p><h2>Como será chamada sua campanha?</h2><input value={newName} onChange={e => setNewName(e.target.value)} maxLength={48} autoFocus/><button className="primary-btn full" onClick={createCampaign}>Começar campanha <Sparkles size={16}/></button></div></div>}
     {showRoll && active?.character && <div className="modal-backdrop" onClick={() => setShowRoll(false)}><div className="modal roll-modal" onClick={e => e.stopPropagation()}><button className="modal-close icon-btn" onClick={() => setShowRoll(false)}><X size={18}/></button><p className="eyebrow">MOTOR DE REGRAS · D20</p><h2>Realizar teste</h2><p className="roll-character-name">{active.character.name} · Nível {active.character.level}</p>
       <div className="roll-fields">
-        <label className="field">Atributo<select value={rollAbility} onChange={e => setRollAbility(e.target.value as AbilityKey)}>{ABILITIES.map(a => <option key={a.key} value={a.key}>{a.label} ({signed(abilityModifier(active.character!.scores[a.key]))})</option>)}</select></label>
-        <label className="field">Classe de dificuldade<input type="number" min="1" max="30" value={rollDC} onChange={e => setRollDC(e.target.value)}/></label>
+        <label className="field">Atributo<select value={rollAbility} disabled>{ABILITIES.map(a => <option key={a.key} value={a.key}>{a.label} ({signed(abilityModifier(active.character!.scores[a.key]))})</option>)}</select></label>
+        <label className="field">Classe de dificuldade<input type="number" value={rollDC} readOnly/></label>
         <label className="field">Tipo de rolagem<select value={rollMode} onChange={e => setRollMode(e.target.value as "automatic" | "manual")}><option value="automatic">Automática (aplicativo rola)</option><option value="manual">Manual (informar d20 físico)</option></select></label>
         {rollMode === "manual" && <label className="field">Resultado do dado (1–20)<input type="number" min="1" max="20" value={manualRoll} onChange={e => setManualRoll(e.target.value)}/></label>}
         <label className="field">Vantagem / desvantagem<select value={rollAdvantage} disabled={rollMode === "manual"} onChange={e => setRollAdvantage(e.target.value as "normal" | "advantage" | "disadvantage")}><option value="normal">Normal</option><option value="advantage">Vantagem (2d20, maior)</option><option value="disadvantage">Desvantagem (2d20, menor)</option></select></label>
       </div>
       <label className="proficiency-toggle"><input type="checkbox" checked={rollProficient} onChange={e => setRollProficient(e.target.checked)}/><span>Aplicar bônus de proficiência (+2)</span></label>
-      <p className="roll-note">O sistema soma o d20 ao modificador do atributo e, quando marcado, à proficiência. O resultado fica registrado no histórico da jornada.</p>
-      <div className="builder-actions"><button className="secondary-btn" onClick={() => setShowRoll(false)}>Cancelar</button><button className="primary-btn" onClick={performRoll} disabled={!Number.isInteger(Number(rollDC)) || Number(rollDC) < 1 || Number(rollDC) > 30 || (rollMode === "manual" && (!Number.isInteger(Number(manualRoll)) || Number(manualRoll) < 1 || Number(manualRoll) > 20))}><Dices size={16}/> Rolar d20</button></div>
+      <p className="roll-note">Este teste foi solicitado pelo Mestre. Atributo e CD são fixos para esta ação. O resultado será enviado automaticamente ao Mestre, e não será possível repetir a rolagem da mesma solicitação.</p>
+      <div className="builder-actions"><button className="secondary-btn" onClick={() => setShowRoll(false)}>Cancelar</button><button className="primary-btn" onClick={() => void performRoll()} disabled={!active?.pendingCheck || aiBusy || (rollMode === "manual" && (!Number.isInteger(Number(manualRoll)) || Number(manualRoll) < 1 || Number(manualRoll) > 20))}><Dices size={16}/> Rolar d20</button></div>
     </div></div>}
   </main>;
 }
