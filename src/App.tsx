@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil } from "lucide-react";
+import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil, Dices } from "lucide-react";
 import {
   ABILITIES, BACKGROUNDS, CLASSES, DEFAULT_SCORES, SPECIES,
   abilityModifier, abilityCost, pointsSpent, applyOriginBonuses,
   speciesDetails, classDetails, backgroundDetails,
   type AbilityKey, type AbilityScores, type Character
 } from "./game/character";
+import { resolveCheck } from "./game/dice";
 
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player"; text: string }[]; character?: Character | null };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
 
 const starterText = "A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. Você ainda não conhece os caminhos desta região, nem as pessoas que encontrará nela. A jornada começa com uma escolha.";
@@ -33,6 +34,13 @@ function App() {
   const [baseScores, setBaseScores] = useState<AbilityScores>({ ...DEFAULT_SCORES });
   const [bonusPrimary, setBonusPrimary] = useState<AbilityKey>("forca");
   const [bonusSecondary, setBonusSecondary] = useState<AbilityKey>("constituicao");
+  const [showRoll, setShowRoll] = useState(false);
+  const [rollAbility, setRollAbility] = useState<AbilityKey>("forca");
+  const [rollDC, setRollDC] = useState("12");
+  const [rollProficient, setRollProficient] = useState(false);
+  const [rollMode, setRollMode] = useState<"automatic" | "manual">("automatic");
+  const [manualRoll, setManualRoll] = useState("10");
+  const [rollAdvantage, setRollAdvantage] = useState<"normal" | "advantage" | "disadvantage">("normal");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -114,6 +122,32 @@ function App() {
     setEditingCharacter(false);
   }
 
+  function performRoll() {
+    if (!active?.character) return;
+    const dc = Number(rollDC);
+    const manualValue = Number(manualRoll);
+    if (!Number.isInteger(dc) || dc < 1 || dc > 30) return;
+    if (rollMode === "manual" && (!Number.isInteger(manualValue) || manualValue < 1 || manualValue > 20)) return;
+    const modifier = abilityModifier(active.character.scores[rollAbility]);
+    const result = resolveCheck({
+      mode: rollMode,
+      manualValue,
+      advantage: rollAdvantage,
+      abilityModifier: modifier,
+      proficiencyBonus: rollProficient ? 2 : 0,
+      dc
+    });
+    const dice = result.dice.length === 2 ? `[${result.dice.join(", ")}] → ${result.selected}` : `[${result.selected}]`;
+    const outcome = result.success ? "SUCESSO" : "FALHA";
+    const message = `Teste de ${abilityLabel(rollAbility)} contra CD ${dc}: d20 ${dice} + modificador ${signed(result.abilityModifier)} + proficiência ${signed(result.proficiencyBonus)} = ${result.total}. ${outcome}.`;
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c,
+      updatedAt: new Date().toISOString(),
+      messages: [...c.messages, { role: "roll", text: message }]
+    } : c));
+    setShowRoll(false);
+  }
+
   const nav = [
     { id: "journey" as const, label: "Jornada", icon: MessageCircle },
     { id: "character" as const, label: "Personagem", icon: UserRound },
@@ -146,8 +180,8 @@ function App() {
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
         {panel === "journey" && <div className="journey">
           <div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
-          <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
-          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2}/><button className="send-btn" onClick={sendMessage} disabled={!draft.trim()}><Send size={18}/></button></div>
+          <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
+          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => setShowRoll(true)} disabled={!active.character} title={active.character ? "Realizar teste de atributo" : "Crie um personagem primeiro"}><Dices size={17}/><span>Teste</span></button><button className="send-btn" onClick={sendMessage} disabled={!draft.trim()}><Send size={18}/></button></div></div>
           <p className="composer-hint">Enter para enviar · Shift + Enter para nova linha · Mestre de IA ainda não conectado</p>
         </div>}
 
@@ -212,6 +246,18 @@ function App() {
     </section>
 
     {showNew && <div className="modal-backdrop" onClick={() => setShowNew(false)}><div className="modal" onClick={e => e.stopPropagation()}><button className="modal-close icon-btn" onClick={() => setShowNew(false)}><X size={18}/></button><p className="eyebrow">NOVA JORNADA</p><h2>Como será chamada sua campanha?</h2><input value={newName} onChange={e => setNewName(e.target.value)} maxLength={48} autoFocus/><button className="primary-btn full" onClick={createCampaign}>Começar campanha <Sparkles size={16}/></button></div></div>}
+    {showRoll && active?.character && <div className="modal-backdrop" onClick={() => setShowRoll(false)}><div className="modal roll-modal" onClick={e => e.stopPropagation()}><button className="modal-close icon-btn" onClick={() => setShowRoll(false)}><X size={18}/></button><p className="eyebrow">MOTOR DE REGRAS · D20</p><h2>Realizar teste</h2><p className="roll-character-name">{active.character.name} · Nível {active.character.level}</p>
+      <div className="roll-fields">
+        <label className="field">Atributo<select value={rollAbility} onChange={e => setRollAbility(e.target.value as AbilityKey)}>{ABILITIES.map(a => <option key={a.key} value={a.key}>{a.label} ({signed(abilityModifier(active.character!.scores[a.key]))})</option>)}</select></label>
+        <label className="field">Classe de dificuldade<input type="number" min="1" max="30" value={rollDC} onChange={e => setRollDC(e.target.value}/></label>
+        <label className="field">Tipo de rolagem<select value={rollMode} onChange={e => setRollMode(e.target.value as "automatic" | "manual")}><option value="automatic">Automática (aplicativo rola)</option><option value="manual">Manual (informar d20 físico)</option></select></label>
+        {rollMode === "manual" && <label className="field">Resultado do dado (1–20)<input type="number" min="1" max="20" value={manualRoll} onChange={e => setManualRoll(e.target.value)}/></label>}
+        <label className="field">Vantagem / desvantagem<select value={rollAdvantage} disabled={rollMode === "manual"} onChange={e => setRollAdvantage(e.target.value as "normal" | "advantage" | "disadvantage")}><option value="normal">Normal</option><option value="advantage">Vantagem (2d20, maior)</option><option value="disadvantage">Desvantagem (2d20, menor)</option></select></label>
+      </div>
+      <label className="proficiency-toggle"><input type="checkbox" checked={rollProficient} onChange={e => setRollProficient(e.target.checked)}/><span>Aplicar bônus de proficiência (+2)</span></label>
+      <p className="roll-note">O sistema soma o d20 ao modificador do atributo e, quando marcado, à proficiência. O resultado fica registrado no histórico da jornada.</p>
+      <div className="builder-actions"><button className="secondary-btn" onClick={() => setShowRoll(false)}>Cancelar</button><button className="primary-btn" onClick={performRoll} disabled={!Number.isInteger(Number(rollDC)) || Number(rollDC) < 1 || Number(rollDC) > 30 || (rollMode === "manual" && (!Number.isInteger(Number(manualRoll)) || Number(manualRoll) < 1 || Number(manualRoll) > 20))}><Dices size={16}/> Rolar d20</button></div>
+    </div></div>}
   </main>;
 }
 
