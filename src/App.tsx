@@ -299,6 +299,9 @@ function App() {
       setAiError(`Carga excedida. Capacidade: ${carryingCapacity.toFixed(2)} kg; disponível: ${remainingCapacity.toFixed(2)} kg.`);
       return;
     }
+    const existing = (active.inventory ?? []).find(item => item.name.toLocaleLowerCase() === itemName.trim().toLocaleLowerCase() && item.category === itemCategory && item.weight === weight);
+    if (existing && existing.quantity + quantity > 999) { setAiError("O limite por pilha é 999 unidades."); return; }
+    if (!existing && (active.inventory ?? []).length >= 40) { setAiError("O inventário atingiu o limite de 40 tipos de item. Remova ou agrupe algum item antes de adicionar outro."); return; }
     const item: InventoryItem = {
       id: crypto.randomUUID(),
       name: itemName.trim(),
@@ -312,7 +315,7 @@ function App() {
     };
     setCampaigns(current => current.map(c => c.id === active.id ? {
       ...c,
-      inventory: [...(c.inventory ?? []), item],
+      inventory: existing ? (c.inventory ?? []).map(current => current.id === existing.id ? { ...current, quantity: current.quantity + quantity } : current) : [...(c.inventory ?? []), item],
       updatedAt: new Date().toISOString()
     } : c));
     setItemName("");
@@ -326,6 +329,13 @@ function App() {
 
   function updateItem(id: string, patch: Partial<InventoryItem>) {
     if (!active) return;
+    const target = (active.inventory ?? []).find(item => item.id === id);
+    if (!target) return;
+    const nextQuantity = patch.quantity ?? target.quantity;
+    if (!Number.isInteger(nextQuantity) || nextQuantity < 1 || nextQuantity > 999) return;
+    const nextWeight = totalWeight + (nextQuantity - target.quantity) * target.weight;
+    if (nextWeight > carryingCapacity) { setAiError(`Carga excedida. Capacidade: ${carryingCapacity.toFixed(2)} kg; disponível: ${remainingCapacity.toFixed(2)} kg.`); return; }
+    setAiError("");
     setCampaigns(current => current.map(c => c.id === active.id ? {
       ...c,
       inventory: (c.inventory ?? []).map(item => item.id === id ? { ...item, ...patch } : item),
@@ -444,7 +454,7 @@ function App() {
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
         {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
-          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
+          <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy || !!active.pendingCheck}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy || !!active.pendingCheck}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
           <p className="composer-hint">{aiBusy ? "O Mestre está consultando a Trama…" : "Enter para enviar · Shift + Enter para nova linha · Narração exige conexão com a internet"}</p>
         </>}</div>}
@@ -536,7 +546,7 @@ function App() {
                 <div className="inventory-item-controls">
                   <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.max(1, item.quantity - 1) })} disabled={item.quantity <= 1} aria-label="Diminuir quantidade"><Minus size={14}/></button>
                   <span>{item.quantity}</span>
-                  <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.min(999, item.quantity + 1) })} disabled={item.quantity >= 999} aria-label="Aumentar quantidade"><Plus size={14}/></button>
+                  <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.min(999, item.quantity + 1) })} disabled={item.quantity >= 999 || totalWeight + item.weight > carryingCapacity} aria-label="Aumentar quantidade"><Plus size={14}/></button>
                   <button className={item.equipped ? "equip-btn active" : "equip-btn"} onClick={() => updateItem(item.id, { equipped: !item.equipped })}>{item.equipped ? "Desequipar" : "Equipar"}</button>
                   <button className="remove-item-btn" onClick={() => removeItem(item.id)} aria-label="Remover item"><X size={15}/></button>
                 </div>
