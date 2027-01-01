@@ -9,11 +9,13 @@ import {
 import { resolveCheck } from "./game/dice";
 import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
 import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
+import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from "./game/progression";
+import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
-type Panel = "journey" | "character" | "inventory" | "world" | "settings";
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
+type Panel = "journey" | "character" | "inventory" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
   {name:"Espada longa",category:"Arma",quantity:1,weight:1.5,description:"Arma marcial corpo a corpo.",equipped:false,damage:"1d8 cortante (1d10 versátil)",weaponAbility:"Força",properties:"Versátil"},
@@ -93,6 +95,8 @@ function App() {
   const [itemAcBonus, setItemAcBonus] = useState("0");
   const [worldSearch, setWorldSearch] = useState("");
   const [worldCategory, setWorldCategory] = useState<WorldCategory | "Todos">("Todos");
+  const [xpReward, setXpReward] = useState("100");
+  const [spellTarget, setSpellTarget] = useState("");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -127,8 +131,9 @@ function App() {
     setShowNew(false);
   }
 
-  async function sendMessage() {
-    if (!active || !draft.trim() || aiBusy) return;
+  async function sendMessage(overrideText?: string) {
+    const outgoingText = (overrideText ?? draft).trim();
+    if (!active || !outgoingText || aiBusy) return;
     if (active.pendingCheck) { setAiError("Resolva o teste solicitado pelo Mestre antes de declarar outra ação."); return; }
     if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return; }
     if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return; }
@@ -143,7 +148,7 @@ function App() {
       return;
     }
 
-    const text = draft.trim();
+    const text = outgoingText;
     setAiBusy(true);
     setAiError("");
     setAiNotice("");
@@ -264,7 +269,10 @@ function App() {
     const character: Character = {
       id: active.character?.id ?? crypto.randomUUID(),
       name: characterName.trim(),
-      species, className, background, alignment, level: 1,
+      species, className, background, alignment, level: active.character?.level ?? 1,
+      xp: active.character?.xp ?? 0,
+      maxHp: active.character?.maxHp ?? initialHitPoints({ className, scores: finalScores }),
+      currentHp: active.character?.currentHp ?? initialHitPoints({ className, scores: finalScores }),
       baseScores: { ...baseScores }, bonusPrimary, bonusSecondary,
       scores: finalScores,
       createdAt: active.character?.createdAt ?? new Date().toISOString()
@@ -272,6 +280,44 @@ function App() {
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character, updatedAt: new Date().toISOString() } : c));
     setEditingCharacter(false);
     setPanel("inventory");
+  }
+
+  function awardExperience() {
+    if (!active?.character) return;
+    const amount = Number(xpReward);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100000) { setAiError("Informe uma quantidade de XP entre 1 e 100.000."); return; }
+    const updated = grantExperience(active.character, amount);
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: updated, updatedAt: new Date().toISOString() } : c));
+    setAiError("");
+  }
+
+  function learnSpell(spellId: string) {
+    if (!active?.character) return;
+    const spell = SPELLS.find(entry => entry.id === spellId);
+    if (!spell || !canLearnSpell(active.character.className, active.character.level, spell)) return;
+    const known = active.spellbook ?? [];
+    if (known.includes(spellId)) return;
+    const casting = spellcastingAbility(active.character.className);
+    const mod = casting ? Math.floor((active.character.scores[casting] - 10) / 2) : 0;
+    const limit = active.character.className === "Mago" ? 6 + Math.max(0, active.character.level - 1) * 2 : active.character.className === "Bardo" ? 4 + Math.max(0, active.character.level - 1) : active.character.className === "Feiticeiro" || active.character.className === "Bruxo" ? 2 + Math.max(0, active.character.level - 1) : active.character.level + Math.max(0, mod);
+    if (known.length >= limit) { setAiError(`Limite atual de magias conhecidas/preparadas: ${limit}.`); return; }
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, spellbook: [...(c.spellbook ?? []), spellId], updatedAt: new Date().toISOString() } : c));
+    setAiError("");
+  }
+
+  async function castSpell(spellId: string) {
+    if (!active?.character || aiBusy) return;
+    const spell = SPELLS.find(entry => entry.id === spellId);
+    if (!spell || !(active.spellbook ?? []).includes(spellId)) return;
+    if (!spellcastingAbility(active.character.className)) return;
+    const used = active.spellSlotsUsed ?? {};
+    const slots = spellSlots(active.character.className, active.character.level, spell.level);
+    if (spell.level > 0 && (used[String(spell.level)] ?? 0) >= slots) { setAiError("Não há espaços de magia disponíveis desse círculo. Descanse conforme as regras da campanha."); return; }
+    if (spell.level > 0) setCampaigns(current => current.map(c => c.id === active.id ? { ...c, spellSlotsUsed: { ...(c.spellSlotsUsed ?? {}), [String(spell.level)]: (c.spellSlotsUsed?.[String(spell.level)] ?? 0) + 1 }, updatedAt: new Date().toISOString() } : c));
+    const action = `Declaro a conjuração de ${spell.name}${spellTarget.trim() ? ` sobre ${spellTarget.trim()}` : ""}. Efeito descrito na ficha: ${spell.description}. Tempo: ${spell.castingTime}; alcance: ${spell.range}${spell.concentration ? "; exige concentração" : ""}. Narre a manifestação e solicite testes necessários, sem inventar resultados mecânicos.`;
+    setSpellTarget("");
+    setPanel("journey");
+    await sendMessage(action);
   }
 
   function addCatalogItem(template: Omit<InventoryItem, "id">) {
@@ -427,6 +473,7 @@ function App() {
     { id: "journey" as const, label: "Jornada", icon: MessageCircle },
     { id: "character" as const, label: "Personagem", icon: UserRound },
     { id: "inventory" as const, label: "Inventário", icon: Backpack },
+    { id: "spells" as const, label: "Magias", icon: Sparkles },
     { id: "world" as const, label: "Mundo", icon: Map },
     { id: "settings" as const, label: "Ajustes", icon: Settings }
   ];
@@ -473,11 +520,12 @@ function App() {
             <div className="section-heading"><h3>Atributos</h3><span>MODIFICADORES INCLUÍDOS</span></div>
             <div className="ability-sheet">{ABILITIES.map(a => <div className="ability-sheet-card" key={a.key}><span>{a.short}</span><strong>{active.character!.scores[a.key]}</strong><small>{signed(abilityModifier(active.character!.scores[a.key]))}</small></div>)}</div>
             <div className="derived-grid">
-              <div><Heart size={17}/><span>Pontos de vida</span><strong>{Math.max(1, classDetails(active.character.className).hitDie + abilityModifier(active.character.scores.constituicao))}</strong><small>Máximo no nível 1</small></div>
+              <div><Heart size={17}/><span>Pontos de vida</span><strong>{active.character.currentHp ?? initialHitPoints(active.character)} / {active.character.maxHp ?? initialHitPoints(active.character)}</strong><small>PV atuais / máximos</small></div>
               <div><Shield size={17}/><span>Classe de Armadura</span><strong>{effectiveArmorClass}</strong><small>{equippedArmor ? `Armadura: ${equippedArmor.name}` : "Defesa sem armadura"}{equippedAcBonus ? ` · bônus ${signed(equippedAcBonus)}` : ""}</small></div>
               <div><Sparkles size={17}/><span>Iniciativa</span><strong>{signed(abilityModifier(active.character.scores.destreza))}</strong><small>Modificador de Destreza</small></div>
               <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} pés</strong><small>Por rodada de movimento</small></div>
             </div>
+            <section className="progress-card"><div className="section-heading"><h3>Progressão</h3><span>XP E NÍVEL</span></div><div className="progress-meta"><strong>Nível {active.character.level}</strong><span>{(active.character.xp ?? 0).toLocaleString("pt-BR")} XP</span></div><div className="xp-track"><span style={{width: `${xpProgress(active.character.xp ?? 0).percent}%`}}/></div><small>{xpProgress(active.character.xp ?? 0).remaining ? `${xpProgress(active.character.xp ?? 0).remaining.toLocaleString("pt-BR")} XP para o próximo nível` : "Nível máximo alcançado"}</small><div className="xp-award"><label className="field">Adicionar XP de recompensa<input type="number" min="1" max="100000" value={xpReward} onChange={e => setXpReward(e.target.value)}/></label><button className="secondary-btn" onClick={awardExperience}>Registrar XP</button></div><small>Registre XP após uma recompensa legítima. Ao subir de nível, os PV máximos aumentam pela média fixa do dado de vida + Constituição. Bônus de proficiência: +{proficiencyBonus(active.character.level)}.</small></section>
             <div className="detail-columns">
               <div className="detail-card"><h3>Proficiências de resistência</h3><p>{classDetails(active.character.className).saves.join(" e ")}</p><small>Bônus de proficiência: +2</small></div>
               <div className="detail-card"><h3>Perícias do antecedente</h3><p>{backgroundDetails(active.character.background).skills.join(" e ")}</p><small>Outras escolhas de classe serão adicionadas em uma próxima etapa.</small></div>
@@ -556,6 +604,7 @@ function App() {
           </section>
           <div className="inventory-finish"><div><strong>Preparação dos itens</strong><small>Revise armas, armaduras, escudo, suprimentos e moedas. Você poderá alterar tudo durante a campanha.</small></div><button className="primary-btn" onClick={finishPreparation} disabled={!active.character || !aiVerified || !(active.inventory ?? []).length}>Concluir e liberar o Mestre <Sparkles size={16}/></button></div><p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
         </div>) }
+        {panel === "spells" && <div className="spells-page">{!active.character ? <div className="placeholder-panel"><Sparkles size={30}/><h2>Grimório</h2><p>Crie um personagem para consultar e preparar magias.</p></div> : <><div className="world-heading"><div><p className="eyebrow">A TRAMA · CONJURAÇÃO</p><h2>Grimório e magias</h2><p>Aprenda apenas magias compatíveis com sua classe e nível. Truques não consomem espaços; magias de círculo consomem espaços ao conjurar.</p></div><span className="world-year">NÍVEL {active.character.level}</span></div><div className="spell-stats"><div><span>ATRIBUTO DE CONJURAÇÃO</span><strong>{spellcastingAbility(active.character.className) ? abilityLabel(spellcastingAbility(active.character.className)!) : "Sem conjuração"}</strong></div><div><span>CD DE MAGIA</span><strong>{spellcastingAbility(active.character.className) ? 8 + proficiencyBonus(active.character.level) + abilityModifier(active.character.scores[spellcastingAbility(active.character.className)!]) : "—"}</strong></div><div><span>BÔNUS DE ATAQUE</span><strong>{spellcastingAbility(active.character.className) ? signed(proficiencyBonus(active.character.level) + abilityModifier(active.character.scores[spellcastingAbility(active.character.className)!])) : "—"}</strong></div></div>{!spellcastingAbility(active.character.className) && <p className="composer-error">Esta classe ainda não possui conjuração no nível atual. Multiclasse e subclasses serão adicionadas em etapa posterior.</p>}<section className="spell-section"><div className="inventory-section-title"><h3>Minhas magias</h3><small>{(active.spellbook ?? []).length} conhecidas/preparadas</small></div>{!(active.spellbook ?? []).length ? <p className="muted">Nenhuma magia adicionada. Escolha no catálogo abaixo.</p> : <div className="spell-list">{(active.spellbook ?? []).map(id => SPELLS.find(s => s.id === id)).filter(Boolean).map(spell => {const item=spell!;const used=active.spellSlotsUsed?.[String(item.level)] ?? 0;const slots=spellSlots(active.character!.className,active.character!.level,item.level);return <article className="spell-card" key={item.id}><div><span className="world-category">{item.level===0?"TRUQUE":`CÍRCULO ${item.level}`} · {item.school}</span><h3>{item.name}</h3><p>{item.description}</p><small>{item.castingTime} · {item.range}{item.concentration?" · Concentração":""}</small></div><button className="secondary-btn" onClick={()=>void castSpell(item.id)} disabled={!spellcastingAbility(active.character!.className)||(item.level>0&&used>=slots)}>Conjurar {item.level>0?`(${Math.max(0,slots-used)}/${slots})`:""}</button></article>;})}</div>}</section><section className="spell-section"><div className="inventory-section-title"><h3>Catálogo compatível</h3><small>Magias iniciais de referência D&D 5e</small></div><div className="spell-list">{SPELLS.filter(s=>canLearnSpell(active.character!.className,active.character!.level,s)&&!(active.spellbook??[]).includes(s.id)).map(spell=><article className="spell-card" key={spell.id}><div><span className="world-category">{spell.level===0?"TRUQUE":`CÍRCULO ${spell.level}`} · {spell.school}</span><h3>{spell.name}</h3><p>{spell.description}</p><small>{spell.castingTime} · {spell.range}{spell.concentration?" · Concentração":""}</small></div><button className="secondary-btn" onClick={()=>learnSpell(spell.id)}>Aprender</button></article>)}</div></section><label className="field">Alvo ou intenção da conjuração<input value={spellTarget} onChange={e=>setSpellTarget(e.target.value)} placeholder="Ex.: o guarda ferido diante de mim"/></label><p className="inventory-footnote">Este grimório controla aprendizado e gasto de espaços. Dano, cura, salvaguardas, concentração e componentes ainda não são resolvidos automaticamente pelo motor de combate. A recuperação de espaços por descanso também será automatizada em etapa posterior.</p></>}</div>}
         {panel === "world" && <div className="world-page">
           <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
           <div className="world-tools"><input value={worldSearch} onChange={e => setWorldSearch(e.target.value)} placeholder="Pesquisar no compêndio…" aria-label="Pesquisar no compêndio"/><select value={worldCategory} onChange={e => setWorldCategory(e.target.value as WorldCategory | "Todos")} aria-label="Filtrar categoria"><option>Todos</option><option value="Continente">Continentes</option><option value="História">História</option><option value="Magia">Magia</option><option value="Religião">Religiões</option><option value="Facção">Facções</option><option value="Região">Regiões</option></select></div>
