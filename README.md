@@ -11,6 +11,8 @@ A base Android compila via GitHub Actions. A versão atual reúne:
 - Motor d20 com rolagem automática ou manual, vantagem, desvantagem e registro de resultados.
 - Inventário por campanha: adicionar/remover itens, categoria, quantidade, peso, equipamento e moedas PC/PP/PO. Armaduras equipadas calculam CA com limite de Destreza; bônus de escudo/equipamento também são aplicados.
 - Compêndio pesquisável de Aethoria: continentes, regiões, eras, magia, religiões e facções.
+- Fluxo obrigatório de preparação: validar API → criar personagem → organizar inventário → liberar o chat do Mestre.
+- Catálogo inicial de armas, armaduras, escudos, suprimentos e consumíveis com propriedades, dano, peso e parâmetros de CA.
 - Mestre de IA integrado ao chat, com adaptadores para OpenAI, Google Gemini e OpenRouter.
 - Resposta estruturada validada pelo aplicativo (narração, sugestões e pedido opcional de teste).
 - O motor de regras continua sendo a autoridade sobre resultados e estado mecânico.
