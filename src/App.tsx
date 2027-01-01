@@ -326,6 +326,7 @@ function App() {
 
   function finishPreparation() {
     if (!active?.character) { setPanel("character"); return; }
+    if (!(active.inventory ?? []).length) { setPanel("inventory"); setAiError("Adicione ao menos um item ao inventário antes de iniciar a jornada."); return; }
     if (!aiVerified || !aiApiKey.trim()) { setPanel("settings"); setAiError("Reconecte e teste a API antes de iniciar a jornada."); return; }
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, setupComplete: true, updatedAt: new Date().toISOString(), messages: c.messages.length ? c.messages : [{ role: "master", text: `A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. ${c.character?.name ? `${c.character.name}, sua história em Aethoria começa agora.` : "A jornada começa com uma escolha."}` }] } : c));
     setPanel("journey");
@@ -380,7 +381,7 @@ function App() {
   return <main className="app-shell">
     <aside className={mobileMenu ? "sidebar open" : "sidebar"}>
       <div className="brand"><div className="brand-mark">A</div><div><strong>AETHORIA</strong><small>RPG SOLO</small></div><button className="icon-btn close-menu" onClick={() => setMobileMenu(false)}><X size={18}/></button></div>
-      <button className="new-campaign" onClick={() => setShowNew(true)}><Plus size={17}/> Nova campanha</button>
+      <button className="new-campaign" onClick={() => setShowNew(true)} disabled={!aiVerified}><Plus size={17}/> Nova campanha</button>
       <div className="side-label">CAMPANHAS</div>
       <div className="campaign-list">
         {campaigns.length === 0 && <p className="muted empty-small">Suas jornadas aparecerão aqui.</p>}
@@ -489,7 +490,7 @@ function App() {
             <div className="inventory-section-title"><h3>Itens carregados</h3><small>{inventoryItems.length} {inventoryItems.length === 1 ? "tipo de item" : "tipos de item"}</small></div>
             {inventoryItems.length === 0 ? <div className="inventory-empty"><Backpack size={25}/><p>Seu inventário está vazio.</p><small>Adicione o primeiro item acima.</small></div> : <div className="inventory-list">
               {inventoryItems.map(item => <article className="inventory-item" key={item.id}>
-                <div className="inventory-item-main"><div className="inventory-item-title"><strong>{item.name}</strong>{item.equipped && <span className="equipped-tag">Equipado</span>}</div><small>{item.category} · {(item.weight * item.quantity).toFixed(2)} kg{typeof item.armorBase === "number" ? ` · CA ${item.armorBase}` : ""}{item.acBonus ? ` · bônus CA +${item.acBonus}` : ""}</small>{item.description && <p>{item.description}</p>}</div>
+                <div className="inventory-item-main"><div className="inventory-item-title"><strong>{item.name}</strong>{item.equipped && <span className="equipped-tag">Equipado</span>}</div><small>{item.category} · {(item.weight * item.quantity).toFixed(2)} kg{typeof item.armorBase === "number" ? ` · CA ${item.armorBase}` : ""}{item.acBonus ? ` · bônus CA +${item.acBonus}` : ""}{item.damage ? ` · dano ${item.damage}` : ""}</small>{(item.properties || item.weaponAbility) && <small className="item-rules">{[item.weaponAbility ? `Atributo: ${item.weaponAbility}` : "", item.properties ?? ""].filter(Boolean).join(" · ")}</small>}{item.description && <p>{item.description}</p>}</div>
                 <div className="inventory-item-controls">
                   <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.max(1, item.quantity - 1) })} disabled={item.quantity <= 1} aria-label="Diminuir quantidade"><Minus size={14}/></button>
                   <span>{item.quantity}</span>
@@ -500,7 +501,7 @@ function App() {
               </article>)}
             </div>}
           </section>
-          <div className="inventory-finish"><div><strong>Preparação dos itens</strong><small>Revise armas, armaduras, escudo, suprimentos e moedas. Você poderá alterar tudo durante a campanha.</small></div><button className="primary-btn" onClick={finishPreparation} disabled={!active.character || !aiVerified}>Concluir e liberar o Mestre <Sparkles size={16}/></button></div><p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
+          <div className="inventory-finish"><div><strong>Preparação dos itens</strong><small>Revise armas, armaduras, escudo, suprimentos e moedas. Você poderá alterar tudo durante a campanha.</small></div><button className="primary-btn" onClick={finishPreparation} disabled={!active.character || !aiVerified || !(active.inventory ?? []).length}>Concluir e liberar o Mestre <Sparkles size={16}/></button></div><p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
         </div>) }
         {panel === "world" && <div className="world-page">
           <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
