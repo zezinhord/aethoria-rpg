@@ -9,11 +9,12 @@ A base Android compila via GitHub Actions. A versão atual reúne:
 - Criação e salvamento local de campanhas.
 - Criação e edição de personagem com regras de atributos D&D 5e / Point Buy.
 - Motor d20 com rolagem automática ou manual, vantagem, desvantagem e registro de resultados.
+- Inventário por campanha: adicionar/remover itens, categoria, quantidade, peso, equipamento e moedas PC/PP/PO.
 - Mestre de IA integrado ao chat, com adaptadores para OpenAI, Google Gemini e OpenRouter.
 - Resposta estruturada validada pelo aplicativo (narração, sugestões e pedido opcional de teste).
 - O motor de regras continua sendo a autoridade sobre resultados e estado mecânico.
 
-Ainda em desenvolvimento: inventário completo, mapa interativo, progressão mecânica abrangente, persistência estruturada/SQLite, testes automatizados e sincronização em nuvem.
+Ainda em desenvolvimento: integração de consequências de combate ao inventário, equipamento com efeitos reais na ficha, mapa interativo, progressão mecânica abrangente, persistência estruturada/SQLite, testes automatizados e sincronização em nuvem.
 
 ## Tecnologias
 
