@@ -105,6 +105,8 @@ function App() {
   const [worldSearch, setWorldSearch] = useState("");
   const [worldCategory, setWorldCategory] = useState<WorldCategory | "Todos">("Todos");
   const [xpReward, setXpReward] = useState("100");
+  const [asiFirst, setAsiFirst] = useState<AbilityKey>("forca");
+  const [asiSecond, setAsiSecond] = useState<AbilityKey>("destreza");
   const [spellTarget, setSpellTarget] = useState("");
   const [imageBusyIndex, setImageBusyIndex] = useState<number | null>(null);
 
@@ -116,7 +118,8 @@ function App() {
   const active = useMemo(() => campaigns.find(c => c.id === activeId) ?? null, [campaigns, activeId]);
   const spent = pointsSpent(baseScores);
   const remaining = 27 - spent;
-  const finalScores = applyOriginBonuses(baseScores, bonusPrimary, bonusSecondary);
+  const finalScores: AbilityScores = { ...applyOriginBonuses(baseScores, bonusPrimary, bonusSecondary) };
+  ABILITIES.forEach(ability => { finalScores[ability.key] += active?.character?.asiBonuses?.[ability.key] ?? 0; });
   const selectedClass = classDetails(className);
   const selectedSpecies = speciesDetails(species);
   const selectedBackground = backgroundDetails(background);
@@ -327,6 +330,26 @@ function App() {
     const updated = grantExperience(active.character, amount);
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: updated, updatedAt: new Date().toISOString() } : c));
     setAiError("");
+  }
+
+  function applyAbilityImprovement(mode: "one" | "two") {
+    if (!active?.character || (active.character.asiChoicesDue ?? 0) < 1) return;
+    const first = asiFirst;
+    const second = asiSecond;
+    const scores = { ...active.character.scores };
+    const bonuses: AbilityScores = { forca:0,destreza:0,constituicao:0,inteligencia:0,sabedoria:0,carisma:0, ...(active.character.asiBonuses ?? {}) };
+    if (mode === "one") {
+      if (scores[first] > 18) { setAiError("O atributo escolhido precisa estar em 18 ou menos para receber +2."); return; }
+      scores[first] += 2; bonuses[first] += 2;
+    } else {
+      if (first === second) { setAiError("Escolha dois atributos diferentes para receber +1 em cada."); return; }
+      if (scores[first] >= 20 || scores[second] >= 20) { setAiError("Nenhum dos dois atributos pode ultrapassar 20."); return; }
+      scores[first] += 1; scores[second] += 1; bonuses[first] += 1; bonuses[second] += 1;
+    }
+    const character = { ...active.character, scores, asiBonuses: bonuses, asiChoicesDue: Math.max(0,(active.character.asiChoicesDue ?? 0)-1) };
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character, updatedAt: new Date().toISOString() } : c));
+    setAiError("");
+    setAiNotice("Melhoria de atributo aplicada. A ficha foi atualizada.");
   }
 
   function takeShortRest() {
@@ -603,7 +626,7 @@ function App() {
               <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} pés</strong><small>Por rodada de movimento</small></div>
             </div>
             <section className="rest-card"><div className="section-heading"><h3>Descanso e recuperação</h3><span>REGRAS D&D 5e</span></div><p>Dados de Vida disponíveis: {Math.max(0, active.character.level - (active.character.hitDiceUsed ?? 0))} / {active.character.level} · d{hitDieSize(active.character.className)}</p><div className="rest-actions"><button className="secondary-btn" onClick={takeShortRest} disabled={aiBusy || !!active.pendingCheck || (active.character.hitDiceUsed ?? 0) >= active.character.level && active.character.className !== "Bruxo"}>Descanso curto · gastar 1 Dado de Vida</button><button className="secondary-btn" onClick={takeLongRest} disabled={aiBusy || !!active.pendingCheck}>Descanso longo · recuperar recursos</button></div><small>Descanso curto: gasta um Dado de Vida e recupera PV. Descanso longo: restaura PV, espaços de magia e recupera metade dos Dados de Vida gastos (mínimo 1 quando aplicável).</small></section>
-            <section className="progress-card"><div className="section-heading"><h3>Progressão</h3><span>XP E NÍVEL</span></div><div className="progress-meta"><strong>Nível {active.character.level}</strong><span>{(active.character.xp ?? 0).toLocaleString("pt-BR")} XP</span></div><div className="xp-track"><span style={{width: `${xpProgress(active.character.xp ?? 0).percent}%`}}/></div><small>{xpProgress(active.character.xp ?? 0).remaining ? `${xpProgress(active.character.xp ?? 0).remaining.toLocaleString("pt-BR")} XP para o próximo nível` : "Nível máximo alcançado"}</small><div className="xp-award"><label className="field">Adicionar XP de recompensa<input type="number" min="1" max="100000" value={xpReward} onChange={e => setXpReward(e.target.value)}/></label><button className="secondary-btn" onClick={awardExperience}>Registrar XP</button></div><small>Registre XP após uma recompensa legítima. Ao subir de nível, os PV máximos aumentam pela média fixa do dado de vida + Constituição. Bônus de proficiência: +{proficiencyBonus(active.character.level)}.</small></section>
+            <section className="progress-card"><div className="section-heading"><h3>Progressão</h3><span>XP E NÍVEL</span></div><div className="progress-meta"><strong>Nível {active.character.level}</strong><span>{(active.character.xp ?? 0).toLocaleString("pt-BR")} XP</span></div><div className="xp-track"><span style={{width: `${xpProgress(active.character.xp ?? 0).percent}%`}}/></div><small>{xpProgress(active.character.xp ?? 0).remaining ? `${xpProgress(active.character.xp ?? 0).remaining.toLocaleString("pt-BR")} XP para o próximo nível` : "Nível máximo alcançado"}</small><div className="xp-award"><label className="field">Adicionar XP de recompensa<input type="number" min="1" max="100000" value={xpReward} onChange={e => setXpReward(e.target.value)}/></label><button className="secondary-btn" onClick={awardExperience}>Registrar XP</button></div><small>Registre XP após uma recompensa legítima. Ao subir de nível, os PV máximos aumentam pela média fixa do dado de vida + Constituição. Bônus de proficiência: +{proficiencyBonus(active.character.level)}.</small>{(active.character.asiChoicesDue ?? 0) > 0 && <div className="asi-panel"><strong>Melhoria de atributo disponível</strong><small>Você alcançou um nível que concede uma melhoria. Escolha +2 em um atributo ou +1 em dois atributos diferentes. O limite é 20.</small><div className="asi-selects"><label className="field">Primeiro atributo<select value={asiFirst} onChange={e => setAsiFirst(e.target.value as AbilityKey)}>{ABILITIES.map(item => <option key={item.key} value={item.key}>{item.label} ({active.character!.scores[item.key]})</option>)}</select></label><label className="field">Segundo atributo<select value={asiSecond} onChange={e => setAsiSecond(e.target.value as AbilityKey)}>{ABILITIES.map(item => <option key={item.key} value={item.key}>{item.label} ({active.character!.scores[item.key]})</option>)}</select></label></div><div className="asi-buttons"><button className="secondary-btn" onClick={() => applyAbilityImprovement("one")}>Aplicar +2 no primeiro</button><button className="secondary-btn" onClick={() => applyAbilityImprovement("two")}>Aplicar +1 em cada</button></div><small>Melhorias pendentes: {active.character.asiChoicesDue}</small></div>}</section>
             <section className="rest-card"><div className="section-heading"><h3>Consumíveis rápidos</h3><span>USO MECÂNICO</span></div>{(active.inventory ?? []).filter(item => item.category === "Consumível" && item.quantity > 0).length ? (active.inventory ?? []).filter(item => item.category === "Consumível" && item.quantity > 0).map(item => <div className="consumable-row" key={item.id}><div><strong>{item.name}</strong><small>Quantidade: {item.quantity} · {item.description}</small></div>{item.name.toLocaleLowerCase().includes("poção de cura") && <button className="secondary-btn" onClick={() => useHealingPotion(item.id)} disabled={aiBusy || !!active.pendingCheck || (active.character?.currentHp ?? active.character?.maxHp ?? 1) >= (active.character?.maxHp ?? 1)}>Beber poção</button>}</div>) : <p>Nenhum consumível disponível.</p>}</section>
             <div className="detail-columns">
               <div className="detail-card"><h3>Proficiências de resistência</h3><p>{classDetails(active.character.className).saves.join(" e ")}</p><small>Bônus de proficiência: +2</small></div>
