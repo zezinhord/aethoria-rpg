@@ -140,21 +140,21 @@ function App() {
     setShowNew(false);
   }
 
-  async function sendMessage(overrideText?: string) {
+  async function sendMessage(overrideText?: string): Promise<boolean> {
     const outgoingText = (overrideText ?? draft).trim();
-    if (!active || !outgoingText || aiBusy) return;
-    if (active.pendingCheck) { setAiError("Resolva o teste solicitado pelo Mestre antes de declarar outra ação."); return; }
-    if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return; }
-    if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return; }
+    if (!active || !outgoingText || aiBusy) return false;
+    if (active.pendingCheck) { setAiError("Resolva o teste solicitado pelo Mestre antes de declarar outra ação."); return false; }
+    if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return false; }
+    if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return false; }
     if (!active.character) {
       setAiError("Crie um personagem antes de iniciar a conversa com o Mestre.");
       setPanel("character");
-      return;
+      return false;
     }
     if (!aiApiKey.trim() || !aiConfig.model.trim()) {
       setAiError("Configure o provedor, o modelo e a chave de API em Ajustes.");
       setPanel("settings");
-      return;
+      return false;
     }
 
     const text = outgoingText;
@@ -201,8 +201,10 @@ function App() {
       } : c));
       setDraft("");
       setAiVerified(true);
+      return true;
     } catch (error) {
       setAiError(error instanceof Error ? error.message : "Não foi possível contatar o Mestre. Verifique a conexão e as configurações.");
+      return false;
     } finally {
       setAiBusy(false);
     }
@@ -351,11 +353,11 @@ function App() {
     const used = active.spellSlotsUsed ?? {};
     const slots = spellSlots(active.character.className, active.character.level, spell.level);
     if (spell.level > 0 && (used[String(spell.level)] ?? 0) >= slots) { setAiError("Não há espaços de magia disponíveis desse círculo. Descanse conforme as regras da campanha."); return; }
-    if (spell.level > 0) setCampaigns(current => current.map(c => c.id === active.id ? { ...c, spellSlotsUsed: { ...(c.spellSlotsUsed ?? {}), [String(spell.level)]: (c.spellSlotsUsed?.[String(spell.level)] ?? 0) + 1 }, updatedAt: new Date().toISOString() } : c));
     const action = `Declaro a conjuração de ${spell.name}${spellTarget.trim() ? ` sobre ${spellTarget.trim()}` : ""}. Efeito descrito na ficha: ${spell.description}. Tempo: ${spell.castingTime}; alcance: ${spell.range}${spell.concentration ? "; exige concentração" : ""}. Narre a manifestação e solicite testes necessários, sem inventar resultados mecânicos.`;
     setSpellTarget("");
     setPanel("journey");
-    await sendMessage(action);
+    const sent = await sendMessage(action);
+    if (sent && spell.level > 0) setCampaigns(current => current.map(c => c.id === active.id ? { ...c, spellSlotsUsed: { ...(c.spellSlotsUsed ?? {}), [String(spell.level)]: (c.spellSlotsUsed?.[String(spell.level)] ?? 0) + 1 }, updatedAt: new Date().toISOString() } : c));
   }
 
   function addCatalogItem(template: Omit<InventoryItem, "id">) {
