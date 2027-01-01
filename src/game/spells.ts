@@ -15,8 +15,29 @@ export const SPELLS:Spell[]=[
 {id:"bless",name:"Bênção",level:1,school:"Encantamento",classes:["Clérigo","Paladino"],description:"Até três criaturas adicionam 1d4 a ataques e testes de resistência.",castingTime:"1 ação",range:"9 m",concentration:true},
 {id:"entangle",name:"Constrição",level:1,school:"Conjuração",classes:["Druida","Patrulheiro"],description:"Ervas e raízes tentam restringir criaturas em uma área.",castingTime:"1 ação",range:"27 m",concentration:true},
 {id:"hex",name:"Bruxaria",level:1,school:"Encantamento",classes:["Bruxo"],description:"Marca uma criatura para sofrer dano necrótico adicional quando atingida.",castingTime:"Ação bônus",range:"27 m",concentration:true},
-{id:"armor-of-agathys",name:"Armadura de Agathys",level:1,school:"Abjuração",classes:["Bruxo"],description:"Recebe 5 pontos de vida temporários e causa dano de frio a quem atingir você corpo a corpo.",castingTime:"1 ação",range:"Pessoal"}
+{id:"armor-of-agathys",name:"Armadura de Agathys",level:1,school:"Abjuração",classes:["Bruxo"],description:"Recebe 5 pontos de vida temporários e causa dano de frio a quem atingir você corpo a corpo.",castingTime:"1 ação",range:"Pessoal"},
+{id:"misty-step",name:"Passo Nebuloso",level:2,school:"Conjuração",classes:["Bruxo","Feiticeiro","Mago"],description:"Teletransporta você para um espaço desocupado que possa ver a até 9 m.",castingTime:"Ação bônus",range:"Pessoal"},
+{id:"invisibility",name:"Invisibilidade",level:2,school:"Ilusão",classes:["Bardo","Feiticeiro","Mago"],description:"Uma criatura tocada fica invisível até atacar, conjurar magia ou o efeito terminar.",castingTime:"1 ação",range:"Toque",concentration:true},
+{id:"web",name:"Teia",level:2,school:"Conjuração",classes:["Feiticeiro","Mago"],description:"Uma área fica preenchida por teias espessas que podem restringir criaturas.",castingTime:"1 ação",range:"18 m",concentration:true},
+{id:"spiritual-weapon",name:"Arma Espiritual",level:2,school:"Evocação",classes:["Clérigo"],description:"Cria uma arma espectral que ataca criaturas à distância como ação bônus.",castingTime:"Ação bônus",range:"18 m"},
+{id:"moonbeam",name:"Raio Lunar",level:2,school:"Evocação",classes:["Druida"],description:"Um cilindro de luz prateada causa dano radiante a criaturas na área.",castingTime:"1 ação",range:"36 m",concentration:true},
+{id:"lesser-restoration",name:"Restauração Menor",level:2,school:"Abjuração",classes:["Bardo","Clérigo","Druida","Paladino","Patrulheiro"],description:"Encerra uma doença ou uma condição entre cego, surdo, paralisado ou envenenado.",castingTime:"1 ação",range:"Toque"}
 ];
 export function spellcastingAbility(c:string):"inteligencia"|"sabedoria"|"carisma"|null{if(c==="Mago")return"inteligencia";if(["Clérigo","Druida","Patrulheiro"].includes(c))return"sabedoria";if(["Bardo","Paladino","Feiticeiro","Bruxo"].includes(c))return"carisma";return null;}
-export function spellSlots(c:string,l:number,spellLevel=1):number{if(l<1||spellLevel!==1)return 0;if(["Bardo","Clérigo","Druida","Feiticeiro","Mago"].includes(c))return [2,3,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4][l-1]??0;if(["Paladino","Patrulheiro"].includes(c))return l<2?0:l<5?2:3;if(c==="Bruxo")return l<2?1:2;return 0;}
+const FULL_CASTER_SLOTS:number[][]=[[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2,1],[4,3,3,3,2,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1]];
+const HALF_CASTER_SLOTS:number[][]=[[],[],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3],[4,3,3,3,1],[4,3,3,3,1]];
+export function maximumSpellLevel(c:string,l:number):number {
+ if(["Bardo","Clérigo","Druida","Feiticeiro","Mago"].includes(c))return l>=17?9:l>=15?8:l>=13?7:l>=11?6:l>=9?5:l>=7?4:l>=5?3:l>=3?2:1;
+ if(["Paladino","Patrulheiro"].includes(c))return l>=17?5:l>=13?4:l>=9?3:l>=5?2:l>=2?1:0;
+ if(c==="Bruxo")return l>=9?5:l>=7?4:l>=5?3:l>=3?2:l>=1?1:0;
+ return 0;
+}
+export function spellSlots(c:string,l:number,spellLevel=1):number {
+ if(spellLevel<1||spellLevel>9)return 0;
+ if(["Bardo","Clérigo","Druida","Feiticeiro","Mago"].includes(c))return FULL_CASTER_SLOTS[Math.max(0,Math.min(19,l-1))]?.[spellLevel-1]??0;
+ if(["Paladino","Patrulheiro"].includes(c))return HALF_CASTER_SLOTS[Math.max(0,Math.min(19,l-1))]?.[spellLevel-1]??0;
+ if(c==="Bruxo"){const pactLevel=maximumSpellLevel(c,l);if(spellLevel!==pactLevel)return 0;return l>=17?4:l>=11?3:l>=2?2:1;}
+ return 0;
+}
+export function canLearnSpell(c:string,l:number,s:Spell):boolean {return s.classes.includes(c)&&(s.level===0||s.level<=maximumSpellLevel(c,l))&&maximumSpellLevel(c,l)>0;}
 export function canLearnSpell(c:string,l:number,s:Spell):boolean{if(!s.classes.includes(c))return false;if(s.level===0)return true;if(["Paladino","Patrulheiro"].includes(c))return l>=2;return s.level===1&&spellSlots(c,l,1)>0;}
