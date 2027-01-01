@@ -88,7 +88,12 @@ O campo ability só pode ser: forca, destreza, constituicao, inteligencia, sabed
 }
 
 function parseMasterReply(raw: string): MasterReply {
-  const cleaned = raw.trim().replace(/^\uFEFF/, "").replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
+  let cleaned = raw.trim().replace(/^\uFEFF/, "");
+  const fence = String.fromCharCode(96).repeat(3);
+  if (cleaned.startsWith(fence)) {
+    cleaned = cleaned.slice(3).replace(/^json\s*/i, "").trim();
+    if (cleaned.endsWith(fence)) cleaned = cleaned.slice(0, -3).trim();
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned);
