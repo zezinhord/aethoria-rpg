@@ -105,11 +105,13 @@ function App() {
     setAiNotice("");
     try {
       const history = active.messages
-        .filter(message => message.role === "master" || message.role === "player")
+        .filter(message => message.role === "master" || message.role === "player" || message.role === "roll")
         .slice(-20)
         .map(message => ({
           role: message.role === "master" ? "assistant" as const : "user" as const,
-          content: message.text
+          content: message.role === "roll"
+            ? "[RESULTADO OFICIAL DO MOTOR DE REGRAS — não altere este resultado; narre apenas suas consequências]: " + message.text
+            : message.text
         }));
       const reply = await askAethoriaMaster({
         config: aiConfig,
@@ -127,6 +129,12 @@ function App() {
         responseParts.push(`Teste sugerido pelo Mestre: ${abilityLabel(reply.check.ability)} (CD ${reply.check.dc}). ${reply.check.reason} Use o botão Teste para resolver a rolagem; o resultado será calculado pelo sistema.`);
       }
       const answer = responseParts.join("\n\n");
+      if (reply.check) {
+        setRollAbility(reply.check.ability);
+        setRollDC(String(reply.check.dc));
+        setRollProficient(false);
+        setRollAdvantage("normal");
+      }
       setCampaigns(current => current.map(c => c.id === active.id ? {
         ...c,
         updatedAt: new Date().toISOString(),
@@ -285,6 +293,7 @@ function App() {
         </div>}
 
         {panel === "character" && <div className="character-page">
+          {aiError && <p className="composer-error">{aiError}</p>}
           {!editingCharacter && active.character ? <div className="character-sheet">
             <div className="character-title-row"><div><p className="eyebrow">FICHA DE AVENTUREIRO · NÍVEL {active.character.level}</p><h2>{active.character.name}</h2><p className="character-subtitle">{active.character.species} · {active.character.className} · {active.character.background}</p></div><button className="secondary-btn" onClick={beginCharacterEdit}><Pencil size={15}/> Editar</button></div>
             <div className="identity-grid">
