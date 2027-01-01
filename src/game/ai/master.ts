@@ -169,7 +169,7 @@ async function requestOpenAICompatible(
         ...messages.map(message => ({ role: message.role, content: message.content }))
       ],
       response_format: { type: "json_object" },
-      temperature: 0.85
+      max_completion_tokens: 1600
     })
   });
   if (!response.ok) throw new Error(await readError(response));
