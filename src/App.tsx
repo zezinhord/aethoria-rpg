@@ -129,6 +129,7 @@ function App() {
 
   async function sendMessage() {
     if (!active || !draft.trim() || aiBusy) return;
+    if (active.pendingCheck) { setAiError("Resolva o teste solicitado pelo Mestre antes de declarar outra ação."); return; }
     if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return; }
     if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return; }
     if (!active.character) {
