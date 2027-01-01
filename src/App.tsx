@@ -314,6 +314,9 @@ function App() {
       xp: active.character?.xp ?? 0,
       maxHp: active.character?.maxHp ?? initialHitPoints({ className, scores: finalScores }),
       currentHp: active.character?.currentHp ?? initialHitPoints({ className, scores: finalScores }),
+      hitDiceUsed: active.character?.hitDiceUsed ?? 0,
+      asiBonuses: active.character?.asiBonuses,
+      asiChoicesDue: active.character?.asiChoicesDue ?? 0,
       baseScores: { ...baseScores }, bonusPrimary, bonusSecondary,
       scores: finalScores,
       createdAt: active.character?.createdAt ?? new Date().toISOString()
