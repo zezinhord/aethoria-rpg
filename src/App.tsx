@@ -11,10 +11,11 @@ import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from
 import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from "./game/progression";
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
+import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
 type Panel = "journey" | "character" | "inventory" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
@@ -50,6 +51,13 @@ function loadAIConfig(): { provider: AIProvider; model: string } {
   } catch {
     return { provider: "openrouter", model: DEFAULT_MODELS.openrouter };
   }
+}
+
+function StoredSceneImage({ imageId }: { imageId: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => { let live = true; loadSceneIllustration(imageId).then(value => { if (live) setSrc(value); }); return () => { live = false; }; }, [imageId]);
+  if (!src) return <p className="illustration-loading">Carregando ilustração…</p>;
+  return <img className="scene-illustration" src={src} alt="Ilustração da cena da campanha" loading="lazy" />;
 }
 
 function App() {
@@ -97,6 +105,7 @@ function App() {
   const [worldCategory, setWorldCategory] = useState<WorldCategory | "Todos">("Todos");
   const [xpReward, setXpReward] = useState("100");
   const [spellTarget, setSpellTarget] = useState("");
+  const [imageBusyIndex, setImageBusyIndex] = useState<number | null>(null);
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -197,6 +206,19 @@ function App() {
     } finally {
       setAiBusy(false);
     }
+  }
+
+  async function illustrateScene(messageIndex: number, narration: string) {
+    if (!active || !aiApiKey.trim() || imageBusyIndex !== null) return;
+    if (aiConfig.provider !== "openai") { setAiError("A geração de imagens nesta versão usa a API de imagens da OpenAI. Selecione OpenAI em Ajustes para ilustrar cenas."); return; }
+    setImageBusyIndex(messageIndex);
+    setAiError("");
+    try {
+      const imageId = await createSceneIllustration(aiApiKey, narration);
+      setCampaigns(current => current.map(c => c.id === active.id ? { ...c, messages: c.messages.map((message, index) => index === messageIndex ? { ...message, imageId } : message), updatedAt: new Date().toISOString() } : c));
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "Não foi possível gerar a ilustração.");
+    } finally { setImageBusyIndex(null); }
   }
 
   async function testAIConnection() {
@@ -501,7 +523,7 @@ function App() {
       </div> : <>
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
         {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
-          <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
+          <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p>{m.imageId && <StoredSceneImage imageId={m.imageId}/ >}{m.role === "master" && <button className="illustrate-btn" onClick={() => void illustrateScene(i,m.text)} disabled={imageBusyIndex !== null || !!m.imageId}>{imageBusyIndex === i ? "Gerando ilustração…" : m.imageId ? "Cena ilustrada" : "Ilustrar cena"}</button>}</article>)}</div>
           <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy || !!active.pendingCheck}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy || !!active.pendingCheck}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
           <p className="composer-hint">{aiBusy ? "O Mestre está consultando a Trama…" : "Enter para enviar · Shift + Enter para nova linha · Narração exige conexão com a internet"}</p>
