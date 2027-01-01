@@ -321,8 +321,11 @@ function App() {
     if (known.includes(spellId)) return;
     const casting = spellcastingAbility(active.character.className);
     const mod = casting ? Math.floor((active.character.scores[casting] - 10) / 2) : 0;
-    const limit = active.character.className === "Mago" ? 6 + Math.max(0, active.character.level - 1) * 2 : active.character.className === "Bardo" ? 4 + Math.max(0, active.character.level - 1) : active.character.className === "Feiticeiro" || active.character.className === "Bruxo" ? 2 + Math.max(0, active.character.level - 1) : active.character.level + Math.max(0, mod);
-    if (known.length >= limit) { setAiError(`Limite atual de magias conhecidas/preparadas: ${limit}.`); return; }
+    const cantripLimits: Record<string, number> = { Bardo:2, Clérigo:3, Druida:2, Feiticeiro:4, Bruxo:2, Mago:3 };
+    const spellLimits: Record<string, number> = { Bardo:4 + Math.max(0, active.character.level - 1), Feiticeiro:2 + Math.max(0, active.character.level - 1), Bruxo:2 + Math.max(0, active.character.level - 1), Mago:6 + Math.max(0, active.character.level - 1) * 2 };
+    const sameType = known.map(id => SPELLS.find(entry => entry.id === id)).filter(entry => entry && entry.level === spell.level).length;
+    const limit = spell.level === 0 ? (cantripLimits[active.character.className] ?? 0) : (spellLimits[active.character.className] ?? active.character.level + Math.max(0, mod));
+    if (sameType >= limit) { setAiError(`Limite atual de ${spell.level === 0 ? "truques" : "magias"}: ${limit}.`); return; }
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, spellbook: [...(c.spellbook ?? []), spellId], updatedAt: new Date().toISOString() } : c));
     setAiError("");
   }
