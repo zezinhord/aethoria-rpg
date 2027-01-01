@@ -64,6 +64,9 @@ export type Character = {
   background: string;
   alignment: string;
   level: number;
+  xp?: number;
+  currentHp?: number;
+  maxHp?: number;
   baseScores: AbilityScores;
   bonusPrimary: AbilityKey;
   bonusSecondary: AbilityKey;
