@@ -162,18 +162,21 @@ async function requestOpenAICompatible(
   };
   if (provider === "openrouter") headers["X-Title"] = "Aethoria RPG";
 
+  const payload: Record<string, unknown> = {
+    model: config.model,
+    messages: [
+      { role: "system", content: system },
+      ...messages.map(message => ({ role: message.role, content: message.content }))
+    ],
+    response_format: { type: "json_object" }
+  };
+  if (provider === "openai") payload.max_completion_tokens = 1600;
+  else payload.max_tokens = 1600;
+
   const response = await fetch(PROVIDER_URLS[provider], {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      model: config.model,
-      messages: [
-        { role: "system", content: system },
-        ...messages.map(message => ({ role: message.role, content: message.content }))
-      ],
-      response_format: { type: "json_object" },
-      max_completion_tokens: 1600
-    })
+    body: JSON.stringify(payload)
   });
   if (!response.ok) throw new Error(await readError(response));
   const data = await response.json() as {
