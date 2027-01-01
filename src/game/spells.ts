@@ -25,7 +25,7 @@ export const SPELLS:Spell[]=[
 ];
 export function spellcastingAbility(c:string):"inteligencia"|"sabedoria"|"carisma"|null{if(c==="Mago")return"inteligencia";if(["Clérigo","Druida","Patrulheiro"].includes(c))return"sabedoria";if(["Bardo","Paladino","Feiticeiro","Bruxo"].includes(c))return"carisma";return null;}
 const FULL_CASTER_SLOTS:number[][]=[[2],[3],[4,2],[4,3],[4,3,2],[4,3,3],[4,3,3,1],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2,1],[4,3,3,3,2,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1],[4,3,3,3,2,1,1,1,1],[4,3,3,3,3,1,1,1,1],[4,3,3,3,3,2,1,1,1],[4,3,3,3,3,2,2,1,1]];
-const HALF_CASTER_SLOTS:number[][]=[[],[],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3],[4,3,3,3,1],[4,3,3,3,1]];
+const HALF_CASTER_SLOTS:number[][]=[[],[2],[3],[3],[4,2],[4,2],[4,3],[4,3],[4,3,2],[4,3,2],[4,3,3],[4,3,3],[4,3,3,1],[4,3,3,1],[4,3,3,2],[4,3,3,2],[4,3,3,3,1],[4,3,3,3,1],[4,3,3,3,2],[4,3,3,3,2]];
 export function maximumSpellLevel(c:string,l:number):number {
  if(["Bardo","Clérigo","Druida","Feiticeiro","Mago"].includes(c))return l>=17?9:l>=15?8:l>=13?7:l>=11?6:l>=9?5:l>=7?4:l>=5?3:l>=3?2:1;
  if(["Paladino","Patrulheiro"].includes(c))return l>=17?5:l>=13?4:l>=9?3:l>=5?2:l>=2?1:0;
