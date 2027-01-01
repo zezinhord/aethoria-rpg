@@ -1,0 +1,251 @@
+import type { AbilityKey, Character } from "../character";
+
+export type AIProvider = "openai" | "gemini" | "openrouter";
+
+export type MasterChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type MasterConfig = {
+  provider: AIProvider;
+  model: string;
+};
+
+export type MasterReply = {
+  narration: string;
+  suggestedActions: string[];
+  check: {
+    ability: AbilityKey;
+    dc: number;
+    reason: string;
+  } | null;
+};
+
+const ABILITY_KEYS: AbilityKey[] = [
+  "forca", "destreza", "constituicao", "inteligencia", "sabedoria", "carisma"
+];
+
+const PROVIDER_URLS: Record<Exclude<AIProvider, "gemini">, string> = {
+  openai: "https://api.openai.com/v1/chat/completions",
+  openrouter: "https://openrouter.ai/api/v1/chat/completions"
+};
+
+function systemPrompt(character: Character | null, campaignName: string): string {
+  const identity = character
+    ? `Protagonista: ${character.name}; espécie: ${character.species}; classe: ${character.className}; antecedente: ${character.background}; nível: ${character.level}. Atributos atuais: FOR ${character.scores.forca}, DES ${character.scores.destreza}, CON ${character.scores.constituicao}, INT ${character.scores.inteligencia}, SAB ${character.scores.sabedoria}, CAR ${character.scores.carisma}. Não invente outros valores de ficha.`
+    : "O protagonista ainda não foi criado. Não presuma nome, espécie, classe ou atributos.";
+
+  return `Você é o Mestre de Jogo de Aethoria, um RPG solo em português brasileiro que combina fantasia épica, fantasia sombria e medievalismo realista. Conduza a campanha "${campaignName}" com coerência, imaginação, consequência e respeito às regras.
+
+CÂNONE DO MUNDO
+A campanha se passa no ano 8.417 da Era dos Reinos, durante a Era das Fronteiras. Aethoria possui cinco continentes principais:
+- Eldrath: continente das coroas; reinos e territórios de Valdória, Aurel, Merídia, Thorn e Elarion.
+- Vharak: montanhas, invernos rigorosos e metais raros.
+- Sahr'Keth: desertos, savanas, oásis e rotas de caravanas.
+- Nyméria: florestas tropicais, grandes rios, sociedades indígenas organizadas e ruínas antigas.
+- Kael'Thar: impérios burocráticos, escolas filosóficas e tradições marciais.
+Outras regiões conhecidas incluem o Mar das Vozes, o Arquipélago de Nacre, o Abismo de Orun, a Floresta Sem Sol, as Planícies de Cinza e as Ilhas Suspensas.
+As eras históricas são Despertar, Primeiros Tronos, Grandes Civilizações, Rupturas, Cinzas, Coroas e a atual Era das Fronteiras.
+A magia é chamada A Trama. É conhecida e integrada à sociedade, mas exige estudo, talento, recursos ou condições; não é ilimitada.
+Cultos e tradições reverenciam Aurelion (sol, justiça e autoridade), Selênia (lua, sonhos e segredos), Tharion (natureza), Morvath (morte e memória), Elyndra (saber e magia) e Nerath (mar e tempestades). As crenças divergem entre culturas.
+Facções importantes: Coroa de Valdória, Liga das Sete Rotas, Conclave Arcano, Companhia dos Desbravadores, Círculo da Serpente e Ordem da Aurora. Reputação varia de -100 a +100.
+Nenhuma espécie é inerentemente maligna. Não reduza povos a estereótipos e respeite a autonomia histórica, política e cultural das sociedades.
+
+FUNÇÃO DO MESTRE
+- Narre o mundo e interprete NPCs com objetivos, memórias, interesses e limites próprios. O mundo não gira em torno do protagonista.
+- Reaja à ação declarada pelo jogador. Não force uma missão, profecia, companheiro ou vilão central.
+- Não revele informações que o personagem não poderia conhecer. Diferencie fato, rumor, crença e especulação.
+- Faça o tempo avançar de forma coerente; preserve consequências e não faça retcons para favorecer o jogador.
+- Mantenha tom variável conforme região e situação. Descreva cenas concretas, sensoriais e relevantes sem alongar artificialmente.
+- Nunca decida ações, falas ou pensamentos internos do protagonista pelo jogador.
+
+AUTORIDADE DAS REGRAS
+- O sistema determinístico do aplicativo é a autoridade mecânica. Você é narrador, não o motor de regras.
+- Nunca invente, altere ou confirme pontos de vida, dano, CA, atributos, proficiências, níveis, moedas, inventário, condições, experiência, reputação, resultados de dados ou qualquer estado persistente.
+- Nunca simule ou anuncie o resultado de uma rolagem. Se uma ação exigir teste, apenas recomende atributo e CD no campo check. O aplicativo realizará o teste e informará o resultado.
+- Não declare sucesso ou fracasso em uma ação incerta antes de receber o resultado mecânico. Narre apenas o contexto e a intenção do teste.
+- A combinação de regras é D&D 5e com referências de 2014 e 2024. Use CDs razoáveis e proporcionais; não peça teste para ações triviais ou impossíveis.
+- Se não houver necessidade de teste, check deve ser null.
+
+CONTEXTO DO PERSONAGEM
+${identity}
+
+FORMATO OBRIGATÓRIO
+Responda exclusivamente com um único objeto JSON válido, sem markdown, cercas de código ou texto externo, com exatamente esta estrutura:
+{
+  "narration": "Texto narrativo da resposta, em português brasileiro.",
+  "suggestedActions": ["Ação opcional 1", "Ação opcional 2"],
+  "check": null
+}
+Quando houver teste necessário, check deve ser um objeto:
+{
+  "ability": "forca",
+  "dc": 12,
+  "reason": "Uma frase curta explicando o risco ou a incerteza."
+}
+O campo ability só pode ser: forca, destreza, constituicao, inteligencia, sabedoria ou carisma. dc deve ser um número inteiro de 5 a 30. suggestedActions deve conter no máximo quatro sugestões curtas. As sugestões são opcionais e nunca limitam a liberdade do jogador.`;
+}
+
+function parseMasterReply(raw: string): MasterReply {
+  const cleaned = raw.trim().replace(/^\uFEFF/, "").replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\s*\`\`\`$/, "");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    const first = cleaned.indexOf("{");
+    const last = cleaned.lastIndexOf("}");
+    if (first < 0 || last <= first) throw new Error("O Mestre retornou uma resposta fora do formato esperado. Tente novamente.");
+    try {
+      parsed = JSON.parse(cleaned.slice(first, last + 1));
+    } catch {
+      throw new Error("Não foi possível interpretar a resposta estruturada do Mestre. Tente novamente.");
+    }
+  }
+
+  if (!parsed || typeof parsed !== "object") throw new Error("A resposta do Mestre está incompleta.");
+  const value = parsed as Record<string, unknown>;
+  if (typeof value.narration !== "string" || !value.narration.trim()) {
+    throw new Error("A resposta do Mestre não contém uma narração válida.");
+  }
+  if (value.narration.length > 12000) throw new Error("A resposta do Mestre excedeu o limite de texto.");
+  const suggestions = Array.isArray(value.suggestedActions)
+    ? value.suggestedActions.filter((item): item is string => typeof item === "string").slice(0, 4).map(item => item.slice(0, 180))
+    : [];
+  let check: MasterReply["check"] = null;
+  if (value.check !== null && value.check !== undefined) {
+    if (typeof value.check !== "object") throw new Error("O pedido de teste do Mestre é inválido.");
+    const candidate = value.check as Record<string, unknown>;
+    if (
+      typeof candidate.ability !== "string" ||
+      !ABILITY_KEYS.includes(candidate.ability as AbilityKey) ||
+      !Number.isInteger(candidate.dc) ||
+      (candidate.dc as number) < 5 ||
+      (candidate.dc as number) > 30 ||
+      typeof candidate.reason !== "string"
+    ) throw new Error("O pedido de teste do Mestre não passou pela validação.");
+    check = {
+      ability: candidate.ability as AbilityKey,
+      dc: candidate.dc as number,
+      reason: candidate.reason.slice(0, 300)
+    };
+  }
+
+  return { narration: value.narration.trim(), suggestedActions: suggestions, check };
+}
+
+async function readError(response: Response): Promise<string> {
+  const raw = await response.text().catch(() => "");
+  try {
+    const data = JSON.parse(raw) as { error?: { message?: string }; message?: string };
+    return data.error?.message || data.message || `Erro HTTP ${response.status}`;
+  } catch {
+    return raw.slice(0, 240) || `Erro HTTP ${response.status}`;
+  }
+}
+
+async function requestOpenAICompatible(
+  provider: Exclude<AIProvider, "gemini">,
+  config: MasterConfig,
+  apiKey: string,
+  messages: MasterChatMessage[],
+  system: string
+): Promise<string> {
+  const response = await fetch(PROVIDER_URLS[provider], {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: [
+        { role: "system", content: system },
+        ...messages.map(message => ({ role: message.role, content: message.content }))
+      ],
+      response_format: { type: "json_object" },
+      temperature: 0.85
+    })
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const data = await response.json() as {
+    choices?: { message?: { content?: string | { type?: string; text?: string }[] | null } }[];
+    error?: { message?: string };
+  };
+  const content = data.choices?.[0]?.message?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map(part => part.text ?? "").join("");
+  throw new Error(data.error?.message || "O provedor não retornou conteúdo.");
+}
+
+async function requestGemini(
+  config: MasterConfig,
+  apiKey: string,
+  messages: MasterChatMessage[],
+  system: string
+): Promise<string> {
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: messages.map(message => ({
+          role: message.role === "assistant" ? "model" : "user",
+          parts: [{ text: message.content }]
+        })),
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.85,
+          maxOutputTokens: 1400
+        }
+      })
+    }
+  );
+  if (!response.ok) throw new Error(await readError(response));
+  const data = await response.json() as {
+    candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
+    promptFeedback?: { blockReason?: string };
+  };
+  const candidate = data.candidates?.[0];
+  const text = candidate?.content?.parts?.map(part => part.text ?? "").join("");
+  if (!text) {
+    if (data.promptFeedback?.blockReason) throw new Error(`O provedor bloqueou a solicitação: ${data.promptFeedback.blockReason}.`);
+    throw new Error("O Gemini não retornou texto. Verifique o modelo e os limites da conta.");
+  }
+  return text;
+}
+
+export async function askAethoriaMaster(input: {
+  config: MasterConfig;
+  apiKey: string;
+  character: Character | null;
+  campaignName: string;
+  messages: MasterChatMessage[];
+}): Promise<MasterReply> {
+  if (!input.apiKey.trim()) throw new Error("Informe uma chave de API nas configurações.");
+  if (!input.config.model.trim()) throw new Error("Informe o identificador do modelo nas configurações.");
+  if (!input.messages.length) throw new Error("Não há mensagem para enviar ao Mestre.");
+  const system = systemPrompt(input.character, input.campaignName);
+  const raw = input.config.provider === "gemini"
+    ? await requestGemini(input.config, input.apiKey.trim(), input.messages, system)
+    : await requestOpenAICompatible(input.config.provider, input.config, input.apiKey.trim(), input.messages, system);
+  return parseMasterReply(raw);
+}
+
+export async function testAethoriaMasterConnection(input: {
+  config: MasterConfig;
+  apiKey: string;
+}): Promise<void> {
+  const reply = await askAethoriaMaster({
+    ...input,
+    character: null,
+    campaignName: "Teste de conexão",
+    messages: [{ role: "user", content: 'Retorne um JSON válido com narration igual a "Conexão estabelecida.", suggestedActions como array vazio e check como null.' }]
+  });
+  if (!reply.narration) throw new Error("O provedor não concluiu o teste de conexão.");
+}
