@@ -12,6 +12,7 @@ import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from "./game/progression";
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
 import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
+import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
@@ -328,6 +329,41 @@ function App() {
     setAiError("");
   }
 
+  function takeShortRest() {
+    if (!active?.character || active.pendingCheck || aiBusy) return;
+    const character = active.character;
+    const result = applyShortRest(character);
+    const warlock = character.className === "Bruxo";
+    if (!result.usedDie && !warlock) { setAiError("Você não possui Dados de Vida disponíveis para gastar."); return; }
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: result.character, spellSlotsUsed: warlock ? {} : (c.spellSlotsUsed ?? {}), updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: result.usedDie ? `DESCANSO CURTO: gastou 1 Dado de Vida (d${hitDieSize(character.className)}), resultado ${result.dieRoll} + Constituição (${result.conModifier}) = ${result.healed} PV recuperados. PV: ${result.character.currentHp}/${result.character.maxHp}.` : "DESCANSO CURTO: espaços de magia de pacto do Bruxo recuperados." }] } : c));
+    setAiError("");
+    setAiNotice(result.usedDie ? `Descanso curto: recuperou ${result.healed} PV.` : "Espaços de magia de pacto recuperados.");
+  }
+
+  function takeLongRest() {
+    if (!active?.character || active.pendingCheck || aiBusy) return;
+    const result = applyLongRest(active.character);
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: result.character, spellSlotsUsed: {}, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: `DESCANSO LONGO: PV restaurados para ${result.character.maxHp}. ${result.recoveredHitDice} Dado(s) de Vida recuperado(s). Espaços de magia restaurados.` }] } : c));
+    setAiError("");
+    setAiNotice(`Descanso longo concluído. ${result.recoveredHitDice} Dado(s) de Vida recuperado(s); PV e espaços de magia restaurados.`);
+  }
+
+  function useHealingPotion(itemId: string) {
+    if (!active?.character || aiBusy || active.pendingCheck) return;
+    const potion = (active.inventory ?? []).find(item => item.id === itemId && item.name.toLocaleLowerCase().includes("poção de cura") && item.quantity > 0);
+    if (!potion) return;
+    const roll = () => Math.floor(Math.random() * 4) + 1;
+    const dice = [roll(), roll()];
+    const healed = dice[0] + dice[1] + 2;
+    const oldHp = active.character.currentHp ?? active.character.maxHp ?? initialHitPoints(active.character);
+    const maxHp = active.character.maxHp ?? initialHitPoints(active.character);
+    const newHp = Math.min(maxHp, oldHp + healed);
+    const actual = newHp - oldHp;
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: { ...c.character!, currentHp: newHp }, inventory: (c.inventory ?? []).map(item => item.id === itemId ? { ...item, quantity: item.quantity - 1 } : item).filter(item => item.quantity > 0), updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: `POÇÃO DE CURA: 2d4 + 2 = ${dice[0]} + ${dice[1]} + 2 = ${healed}. Recuperação efetiva: ${actual} PV. PV atuais: ${newHp}/${maxHp}. Uma poção foi consumida.` }] } : c));
+    setAiError("");
+    setAiNotice(`Poção consumida: recuperou ${actual} PV (${dice[0]} + ${dice[1]} + 2).`);
+  }
+
   function learnSpell(spellId: string) {
     if (!active?.character) return;
     const spell = SPELLS.find(entry => entry.id === spellId);
@@ -566,7 +602,9 @@ function App() {
               <div><Sparkles size={17}/><span>Iniciativa</span><strong>{signed(abilityModifier(active.character.scores.destreza))}</strong><small>Modificador de Destreza</small></div>
               <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} pés</strong><small>Por rodada de movimento</small></div>
             </div>
+            <section className="rest-card"><div className="section-heading"><h3>Descanso e recuperação</h3><span>REGRAS D&D 5e</span></div><p>Dados de Vida disponíveis: {Math.max(0, active.character.level - (active.character.hitDiceUsed ?? 0))} / {active.character.level} · d{hitDieSize(active.character.className)}</p><div className="rest-actions"><button className="secondary-btn" onClick={takeShortRest} disabled={aiBusy || !!active.pendingCheck || (active.character.hitDiceUsed ?? 0) >= active.character.level && active.character.className !== "Bruxo"}>Descanso curto · gastar 1 Dado de Vida</button><button className="secondary-btn" onClick={takeLongRest} disabled={aiBusy || !!active.pendingCheck}>Descanso longo · recuperar recursos</button></div><small>Descanso curto: gasta um Dado de Vida e recupera PV. Descanso longo: restaura PV, espaços de magia e recupera metade dos Dados de Vida gastos (mínimo 1 quando aplicável).</small></section>
             <section className="progress-card"><div className="section-heading"><h3>Progressão</h3><span>XP E NÍVEL</span></div><div className="progress-meta"><strong>Nível {active.character.level}</strong><span>{(active.character.xp ?? 0).toLocaleString("pt-BR")} XP</span></div><div className="xp-track"><span style={{width: `${xpProgress(active.character.xp ?? 0).percent}%`}}/></div><small>{xpProgress(active.character.xp ?? 0).remaining ? `${xpProgress(active.character.xp ?? 0).remaining.toLocaleString("pt-BR")} XP para o próximo nível` : "Nível máximo alcançado"}</small><div className="xp-award"><label className="field">Adicionar XP de recompensa<input type="number" min="1" max="100000" value={xpReward} onChange={e => setXpReward(e.target.value)}/></label><button className="secondary-btn" onClick={awardExperience}>Registrar XP</button></div><small>Registre XP após uma recompensa legítima. Ao subir de nível, os PV máximos aumentam pela média fixa do dado de vida + Constituição. Bônus de proficiência: +{proficiencyBonus(active.character.level)}.</small></section>
+            <section className="rest-card"><div className="section-heading"><h3>Consumíveis rápidos</h3><span>USO MECÂNICO</span></div>{(active.inventory ?? []).filter(item => item.category === "Consumível" && item.quantity > 0).length ? (active.inventory ?? []).filter(item => item.category === "Consumível" && item.quantity > 0).map(item => <div className="consumable-row" key={item.id}><div><strong>{item.name}</strong><small>Quantidade: {item.quantity} · {item.description}</small></div>{item.name.toLocaleLowerCase().includes("poção de cura") && <button className="secondary-btn" onClick={() => useHealingPotion(item.id)} disabled={aiBusy || !!active.pendingCheck || (active.character.currentHp ?? active.character.maxHp ?? 1) >= (active.character.maxHp ?? 1)}>Beber poção</button>}</div>) : <p>Nenhum consumível disponível.</p>}</section>
             <div className="detail-columns">
               <div className="detail-card"><h3>Proficiências de resistência</h3><p>{classDetails(active.character.className).saves.join(" e ")}</p><small>Bônus de proficiência: +2</small></div>
               <div className="detail-card"><h3>Perícias do antecedente</h3><p>{backgroundDetails(active.character.background).skills.join(" e ")}</p><small>Outras escolhas de classe serão adicionadas em uma próxima etapa.</small></div>
