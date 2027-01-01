@@ -163,10 +163,10 @@ function App() {
             <div className="section-heading"><h3>Atributos</h3><span>MODIFICADORES INCLUÍDOS</span></div>
             <div className="ability-sheet">{ABILITIES.map(a => <div className="ability-sheet-card" key={a.key}><span>{a.short}</span><strong>{active.character!.scores[a.key]}</strong><small>{signed(abilityModifier(active.character!.scores[a.key]))}</small></div>)}</div>
             <div className="derived-grid">
-              <div><Heart size={17}/><span>Pontos de vida</span><strong>{Math.max(1, selectedClass.hitDie + abilityModifier(active.character.scores.constituicao))}</strong><small>Máximo no nível 1</small></div>
+              <div><Heart size={17}/><span>Pontos de vida</span><strong>{Math.max(1, classDetails(active.character.className).hitDie + abilityModifier(active.character.scores.constituicao))}</strong><small>Máximo no nível 1</small></div>
               <div><Shield size={17}/><span>CA base</span><strong>{10 + abilityModifier(active.character.scores.destreza)}</strong><small>Sem armadura ou escudo</small></div>
               <div><Sparkles size={17}/><span>Iniciativa</span><strong>{signed(abilityModifier(active.character.scores.destreza))}</strong><small>Modificador de Destreza</small></div>
-              <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} m</strong><small>Por rodada de movimento</small></div>
+              <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} pés</strong><small>Por rodada de movimento</small></div>
             </div>
             <div className="detail-columns">
               <div className="detail-card"><h3>Proficiências de resistência</h3><p>{classDetails(active.character.className).saves.join(" e ")}</p><small>Bônus de proficiência: +2</small></div>
@@ -195,7 +195,7 @@ function App() {
             <div className="builder-section">
               <div className="section-heading"><div><h3>Benefícios do antecedente</h3><p>Distribua os aumentos flexíveis de atributo: +2 e +1.</p></div></div>
               <div className="form-grid bonus-grid">
-                <label className="field">Aumento de +2<select value={bonusPrimary} onChange={e => setBonusPrimary(e.target.value as AbilityKey)}>{ABILITIES.map(a => <option value={a.key} key={a.key}>{a.label}</option>)}</select></label>
+                <label className="field">Aumento de +2<select value={bonusPrimary} onChange={e => { const next = e.target.value as AbilityKey; setBonusPrimary(next); if (bonusSecondary === next) setBonusSecondary(ABILITIES.find(a => a.key !== next)!.key); }}>{ABILITIES.map(a => <option value={a.key} key={a.key}>{a.label}</option>)}</select></label>
                 <label className="field">Aumento de +1<select value={bonusSecondary} onChange={e => setBonusSecondary(e.target.value as AbilityKey)}>{ABILITIES.filter(a => a.key !== bonusPrimary).map(a => <option value={a.key} key={a.key}>{a.label}</option>)}</select></label>
               </div>
               <p className="builder-footnote">Regra híbrida inicial: Point Buy de 27 pontos, espécie com traços próprios e aumentos de atributo de origem no formato +2/+1. O restante da ficha será ampliado por etapas.</p>
