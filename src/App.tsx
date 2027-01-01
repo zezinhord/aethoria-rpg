@@ -10,7 +10,7 @@ import { resolveCheck } from "./game/dice";
 import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
 import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 
-type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean };
+type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number };
 type Currency = { pc: number; pp: number; po: number };
 type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
@@ -71,6 +71,9 @@ function App() {
   const [itemQuantity, setItemQuantity] = useState("1");
   const [itemWeight, setItemWeight] = useState("0");
   const [itemDescription, setItemDescription] = useState("");
+  const [itemArmorBase, setItemArmorBase] = useState("");
+  const [itemDexCap, setItemDexCap] = useState("99");
+  const [itemAcBonus, setItemAcBonus] = useState("0");
   const [worldSearch, setWorldSearch] = useState("");
   const [worldCategory, setWorldCategory] = useState<WorldCategory | "Todos">("Todos");
 
@@ -89,6 +92,10 @@ function App() {
   const inventoryItems = active?.inventory ?? [];
   const currency = active?.currency ?? { pc: 0, pp: 0, po: 0 };
   const totalWeight = inventoryItems.reduce((sum, item) => sum + item.quantity * item.weight, 0);
+  const equippedArmor = inventoryItems.find(item => item.equipped && item.category === "Armadura" && typeof item.armorBase === "number");
+  const equippedAcBonus = inventoryItems.filter(item => item.equipped).reduce((sum, item) => sum + (item.acBonus ?? 0), 0);
+  const dexterityModifier = active?.character ? abilityModifier(active.character.scores.destreza) : 0;
+  const effectiveArmorClass = active?.character ? (equippedArmor ? equippedArmor.armorBase! + Math.min(dexterityModifier, equippedArmor.dexCap ?? 99) : 10 + dexterityModifier) + equippedAcBonus : 0;
 
   function createCampaign() {
     const id = crypto.randomUUID();
@@ -253,7 +260,9 @@ function App() {
       quantity,
       weight,
       description: itemDescription.trim(),
-      equipped: false
+      equipped: false,
+      ...(itemArmorBase.trim() && Number.isFinite(Number(itemArmorBase)) ? { armorBase: Number(itemArmorBase), dexCap: Number(itemDexCap) } : {}),
+      ...(Number(itemAcBonus) !== 0 ? { acBonus: Number(itemAcBonus) } : {})
     };
     setCampaigns(current => current.map(c => c.id === active.id ? {
       ...c,
@@ -264,6 +273,9 @@ function App() {
     setItemQuantity("1");
     setItemWeight("0");
     setItemDescription("");
+    setItemArmorBase("");
+    setItemDexCap("99");
+    setItemAcBonus("0");
   }
 
   function updateItem(id: string, patch: Partial<InventoryItem>) {
@@ -373,7 +385,7 @@ function App() {
             <div className="ability-sheet">{ABILITIES.map(a => <div className="ability-sheet-card" key={a.key}><span>{a.short}</span><strong>{active.character!.scores[a.key]}</strong><small>{signed(abilityModifier(active.character!.scores[a.key]))}</small></div>)}</div>
             <div className="derived-grid">
               <div><Heart size={17}/><span>Pontos de vida</span><strong>{Math.max(1, classDetails(active.character.className).hitDie + abilityModifier(active.character.scores.constituicao))}</strong><small>Máximo no nível 1</small></div>
-              <div><Shield size={17}/><span>CA base</span><strong>{10 + abilityModifier(active.character.scores.destreza)}</strong><small>Sem armadura ou escudo</small></div>
+              <div><Shield size={17}/><span>Classe de Armadura</span><strong>{effectiveArmorClass}</strong><small>{equippedArmor ? `Armadura: ${equippedArmor.name}` : "Defesa sem armadura"}{equippedAcBonus ? ` · bônus ${signed(equippedAcBonus)}` : ""}</small></div>
               <div><Sparkles size={17}/><span>Iniciativa</span><strong>{signed(abilityModifier(active.character.scores.destreza))}</strong><small>Modificador de Destreza</small></div>
               <div><Backpack size={17}/><span>Deslocamento</span><strong>{speciesDetails(active.character.species).speed} pés</strong><small>Por rodada de movimento</small></div>
             </div>
@@ -431,6 +443,9 @@ function App() {
               <label className="field">Categoria<select value={itemCategory} onChange={e => setItemCategory(e.target.value)}><option>Equipamento</option><option>Arma</option><option>Armadura</option><option>Consumível</option><option>Ferramenta</option><option>Material</option><option>Missão</option><option>Outro</option></select></label>
               <label className="field">Quantidade<input type="number" min="1" max="999" value={itemQuantity} onChange={e => setItemQuantity(e.target.value)}/></label>
               <label className="field">Peso por unidade (kg)<input type="number" min="0" max="999" step="0.05" value={itemWeight} onChange={e => setItemWeight(e.target.value)}/></label>
+              <label className="field">CA da armadura (opcional)<input type="number" min="1" max="25" value={itemArmorBase} onChange={e => setItemArmorBase(e.target.value)} placeholder="Ex.: 14"/></label>
+              <label className="field">Limite de Destreza<select value={itemDexCap} onChange={e => setItemDexCap(e.target.value)}><option value="99">Sem limite</option><option value="2">Máximo +2</option><option value="0">Sem modificador</option></select></label>
+              <label className="field">Bônus de CA<input type="number" min="0" max="10" value={itemAcBonus} onChange={e => setItemAcBonus(e.target.value)}/></label>
               <label className="field item-description-field">Descrição (opcional)<input value={itemDescription} onChange={e => setItemDescription(e.target.value)} maxLength={180} placeholder="Detalhes, origem ou observações"/></label>
             </div>
             <button className="primary-btn inventory-add-btn" onClick={addInventoryItem} disabled={!itemName.trim() || !Number.isInteger(Number(itemQuantity)) || Number(itemQuantity)<1 || Number(itemQuantity)>999 || !Number.isFinite(Number(itemWeight)) || Number(itemWeight)<0 || Number(itemWeight)>999}><Plus size={16}/> Adicionar ao inventário</button>
@@ -439,7 +454,7 @@ function App() {
             <div className="inventory-section-title"><h3>Itens carregados</h3><small>{inventoryItems.length} {inventoryItems.length === 1 ? "tipo de item" : "tipos de item"}</small></div>
             {inventoryItems.length === 0 ? <div className="inventory-empty"><Backpack size={25}/><p>Seu inventário está vazio.</p><small>Adicione o primeiro item acima.</small></div> : <div className="inventory-list">
               {inventoryItems.map(item => <article className="inventory-item" key={item.id}>
-                <div className="inventory-item-main"><div className="inventory-item-title"><strong>{item.name}</strong>{item.equipped && <span className="equipped-tag">Equipado</span>}</div><small>{item.category} · {(item.weight * item.quantity).toFixed(2)} kg</small>{item.description && <p>{item.description}</p>}</div>
+                <div className="inventory-item-main"><div className="inventory-item-title"><strong>{item.name}</strong>{item.equipped && <span className="equipped-tag">Equipado</span>}</div><small>{item.category} · {(item.weight * item.quantity).toFixed(2)} kg{typeof item.armorBase === "number" ? ` · CA ${item.armorBase}` : ""}{item.acBonus ? ` · bônus CA +${item.acBonus}` : ""}</small>{item.description && <p>{item.description}</p>}</div>
                 <div className="inventory-item-controls">
                   <button className="quantity-btn" onClick={() => updateItem(item.id, { quantity: Math.max(1, item.quantity - 1) })} disabled={item.quantity <= 1} aria-label="Diminuir quantidade"><Minus size={14}/></button>
                   <span>{item.quantity}</span>
@@ -450,7 +465,7 @@ function App() {
               </article>)}
             </div>}
           </section>
-          <p className="inventory-footnote">O inventário é um registro manual nesta versão. O Mestre de IA ainda não adiciona nem remove itens automaticamente; isso evita alterações não autorizadas na ficha.</p>
+          <p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
         </div>) }
         {panel === "world" && <div className="world-page">
           <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
