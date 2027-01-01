@@ -95,7 +95,8 @@ function App() {
   const equippedArmor = inventoryItems.find(item => item.equipped && item.category === "Armadura" && typeof item.armorBase === "number");
   const equippedAcBonus = inventoryItems.filter(item => item.equipped).reduce((sum, item) => sum + (item.acBonus ?? 0), 0);
   const dexterityModifier = active?.character ? abilityModifier(active.character.scores.destreza) : 0;
-  const effectiveArmorClass = active?.character ? (equippedArmor ? equippedArmor.armorBase! + Math.min(dexterityModifier, equippedArmor.dexCap ?? 99) : 10 + dexterityModifier) + equippedAcBonus : 0;
+  const armorDexterity = equippedArmor ? (equippedArmor.dexCap === 0 ? 0 : Math.min(dexterityModifier, equippedArmor.dexCap ?? 99)) : dexterityModifier;
+  const effectiveArmorClass = active?.character ? (equippedArmor ? equippedArmor.armorBase! + armorDexterity : 10 + dexterityModifier) + equippedAcBonus : 0;
 
   function createCampaign() {
     const id = crypto.randomUUID();
