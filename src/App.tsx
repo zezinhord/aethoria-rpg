@@ -10,12 +10,29 @@ import { resolveCheck } from "./game/dice";
 import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
 import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 
-type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number };
+type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; setupComplete?: boolean };
 type Panel = "journey" | "character" | "inventory" | "world" | "settings";
 
-const starterText = "A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. Você ainda não conhece os caminhos desta região, nem as pessoas que encontrará nela. A jornada começa com uma escolha.";
+const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
+  {name:"Espada longa",category:"Arma",quantity:1,weight:1.5,description:"Arma marcial corpo a corpo.",equipped:false,damage:"1d8 cortante (1d10 versátil)",weaponAbility:"Força",properties:"Versátil"},
+  {name:"Espada curta",category:"Arma",quantity:1,weight:1,description:"Arma simples e ágil.",equipped:false,damage:"1d6 perfurante",weaponAbility:"Destreza ou Força",properties:"Acuidade, leve"},
+  {name:"Adaga",category:"Arma",quantity:1,weight:0.25,description:"Pode ser usada em combate corpo a corpo ou arremessada.",equipped:false,damage:"1d4 perfurante",weaponAbility:"Destreza ou Força",properties:"Acuidade, leve, arremesso"},
+  {name:"Arco longo",category:"Arma",quantity:1,weight:1,description:"Arma de ataque à distância.",equipped:false,damage:"1d8 perfurante",weaponAbility:"Destreza",properties:"Munição, pesada, duas mãos"},
+  {name:"Machado de batalha",category:"Arma",quantity:1,weight:2,description:"Machado marcial.",equipped:false,damage:"1d8 cortante (1d10 versátil)",weaponAbility:"Força",properties:"Versátil"},
+  {name:"Maça",category:"Arma",quantity:1,weight:2,description:"Arma simples contundente.",equipped:false,damage:"1d6 contundente",weaponAbility:"Força",properties:"—"},
+  {name:"Armadura acolchoada",category:"Armadura",quantity:1,weight:4,description:"Armadura leve.",equipped:false,armorBase:11,dexCap:99,properties:"Leve"},
+  {name:"Armadura de couro",category:"Armadura",quantity:1,weight:5,description:"Armadura leve.",equipped:false,armorBase:11,dexCap:99,properties:"Leve"},
+  {name:"Cota de escamas",category:"Armadura",quantity:1,weight:22.5,description:"Armadura média.",equipped:false,armorBase:14,dexCap:2,properties:"Média; desvantagem em Furtividade"},
+  {name:"Cota de malha",category:"Armadura",quantity:1,weight:27.5,description:"Armadura pesada.",equipped:false,armorBase:16,dexCap:0,properties:"Pesada; Força 13; desvantagem em Furtividade"},
+  {name:"Escudo",category:"Equipamento",quantity:1,weight:3,description:"Enquanto equipado, concede +2 à CA.",equipped:false,acBonus:2,properties:"Requer uma mão"},
+  {name:"Mochila de aventureiro",category:"Equipamento",quantity:1,weight:2.5,description:"Mochila para transportar suprimentos.",equipped:false,properties:"Equipamento de exploração"},
+  {name:"Kit de explorador",category:"Equipamento",quantity:1,weight:29,description:"Suprimentos básicos para viagem.",equipped:false,properties:"Kit de exploração"},
+  {name:"Poção de cura",category:"Consumível",quantity:1,weight:0.25,description:"Recupera 2d4 + 2 pontos de vida quando consumida.",equipped:false,properties:"Consumível; cura 2d4 + 2 PV"},
+  {name:"Tocha",category:"Equipamento",quantity:1,weight:0.5,description:"Fonte portátil de iluminação.",equipped:false,properties:"Iluminação"},
+  {name:"Corda de cânhamo (15 m)",category:"Ferramenta",quantity:1,weight:5,description:"Corda resistente para escalada e amarração.",equipped:false,properties:"Utilidade"}
+];
 const abilityLabel = (key: AbilityKey) => ABILITIES.find(item => item.key === key)?.label ?? key;
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
 const DEFAULT_MODELS: Record<AIProvider, string> = {
@@ -100,15 +117,18 @@ function App() {
 
   function createCampaign() {
     const id = crypto.randomUUID();
-    const campaign: Campaign = { id, name: newName.trim() || "Nova campanha", updatedAt: new Date().toISOString(), messages: [{ role: "master", text: starterText }], character: null };
+    if (!aiVerified || !aiApiKey.trim()) { setAiError("Configure e teste a API antes de criar uma campanha."); return; }
+    const campaign: Campaign = { id, name: newName.trim() || "Nova campanha", updatedAt: new Date().toISOString(), messages: [], character: null, inventory: [], currency: { pc: 0, pp: 0, po: 0 }, setupComplete: false };
     setCampaigns(current => [campaign, ...current]);
     setActiveId(id);
-    setPanel("journey");
+    setPanel("character");
     setShowNew(false);
   }
 
   async function sendMessage() {
     if (!active || !draft.trim() || aiBusy) return;
+    if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return; }
+    if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return; }
     if (!active.character) {
       setAiError("Crie um personagem antes de iniciar a conversa com o Mestre.");
       setPanel("character");
@@ -247,6 +267,13 @@ function App() {
     };
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character, updatedAt: new Date().toISOString() } : c));
     setEditingCharacter(false);
+    setPanel("inventory");
+  }
+
+  function addCatalogItem(template: Omit<InventoryItem, "id">) {
+    if (!active) return;
+    const item: InventoryItem = { ...template, id: crypto.randomUUID(), equipped: false };
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, inventory: [...(c.inventory ?? []), item], updatedAt: new Date().toISOString() } : c));
   }
 
   function addInventoryItem() {
@@ -295,6 +322,14 @@ function App() {
       inventory: (c.inventory ?? []).filter(item => item.id !== id),
       updatedAt: new Date().toISOString()
     } : c));
+  }
+
+  function finishPreparation() {
+    if (!active?.character) { setPanel("character"); return; }
+    if (!aiVerified || !aiApiKey.trim()) { setPanel("settings"); setAiError("Reconecte e teste a API antes de iniciar a jornada."); return; }
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, setupComplete: true, updatedAt: new Date().toISOString(), messages: c.messages.length ? c.messages : [{ role: "master", text: `A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. ${c.character?.name ? `${c.character.name}, sua história em Aethoria começa agora.` : "A jornada começa com uma escolha."}` }] } : c));
+    setPanel("journey");
+    setAiError("");
   }
 
   function updateCurrency(coin: keyof Currency, value: string) {
@@ -360,17 +395,16 @@ function App() {
         <div className="hero-symbol"><Sparkles size={30}/></div>
         <p className="eyebrow">UM MUNDO À SUA ESPERA</p><h1>Suas histórias<br/><em>começam aqui.</em></h1>
         <p className="welcome-copy">Crie uma campanha em Aethoria e descubra um mundo que reage às suas escolhas.</p>
-        <button className="primary-btn" onClick={() => setShowNew(true)}><Plus size={18}/> Criar campanha</button>
+        {!aiVerified ? <section className="preflight-card"><p className="eyebrow">ETAPA 1 · CONEXÃO OBRIGATÓRIA</p><h2>Conecte seu Mestre de IA</h2><p>Antes de criar a campanha, escolha o provedor, informe o modelo e valide a chave. A chave fica somente na memória desta sessão.</p><label className="field">Provedor<select value={aiConfig.provider} onChange={e => changeAIProvider(e.target.value as AIProvider)}><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select></label><label className="field">Modelo<input value={aiConfig.model} onChange={e => { setAiConfig(current => ({...current,model:e.target.value})); setAiVerified(false); setAiNotice(""); }} autoCapitalize="none" autoCorrect="off"/></label><label className="field">Chave de API<input type="password" value={aiApiKey} onChange={e => {setAiApiKey(e.target.value);setAiVerified(false);setAiNotice("");}} placeholder="Cole sua chave de API" autoComplete="off" autoCapitalize="none" autoCorrect="off"/></label><button className="primary-btn full" onClick={() => void testAIConnection()} disabled={aiTesting || !aiApiKey.trim() || !aiConfig.model.trim()}>{aiTesting ? "Testando conexão…" : "Testar e validar conexão"}</button>{aiNotice && <p className="settings-success">{aiNotice}</p>}{aiError && <p className="settings-error">{aiError}</p>}<small>Sem uma conexão validada, não será possível criar uma campanha nem iniciar o chat.</small></section> : <button className="primary-btn" onClick={() => setShowNew(true)}><Plus size={18}/> Criar campanha</button>}
         <div className="welcome-foot">AETHORIA · ANO 8.417 · ERA DAS FRONTEIRAS</div>
       </div> : <>
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
-        {panel === "journey" && <div className="journey">
-          <div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
+        {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p></article>)}</div>
           <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => setShowRoll(true)} disabled={!active.character || aiBusy} title={active.character ? "Realizar teste de atributo" : "Crie um personagem primeiro"}><Dices size={17}/><span>Teste</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
           <p className="composer-hint">{aiBusy ? "O Mestre está consultando a Trama…" : "Enter para enviar · Shift + Enter para nova linha · Narração exige conexão com a internet"}</p>
-        </div>}
+        </>}</div>}
 
         {panel === "character" && <div className="character-page">
           {aiError && <p className="composer-error">{aiError}</p>}
@@ -439,7 +473,7 @@ function App() {
           </section>
           <section className="inventory-add">
             <div className="inventory-section-title"><h3>Adicionar item</h3><small>Armas, armaduras, consumíveis ou objetos</small></div>
-            <div className="inventory-form-grid">
+<div className="catalog-section"><div className="inventory-section-title"><h3>Catálogo de equipamentos</h3><small>Itens com dados de jogo prontos para adicionar</small></div><div className="catalog-grid">{ITEM_CATALOG.map((entry, index) => <article className="catalog-item" key={entry.name}><div><strong>{entry.name}</strong><small>{entry.category} · {entry.weight} kg{entry.damage ? ` · ${entry.damage}` : ""}{entry.armorBase ? ` · CA ${entry.armorBase}` : ""}{entry.acBonus ? ` · +${entry.acBonus} CA` : ""}</small><p>{entry.description}</p></div><button className="secondary-btn" onClick={() => addCatalogItem(entry)}>Adicionar</button></article>)}</div></div>            <div className="inventory-form-grid">
               <label className="field item-name-field">Nome do item<input value={itemName} onChange={e => setItemName(e.target.value)} maxLength={64} placeholder="Ex.: Espada curta"/></label>
               <label className="field">Categoria<select value={itemCategory} onChange={e => setItemCategory(e.target.value)}><option>Equipamento</option><option>Arma</option><option>Armadura</option><option>Consumível</option><option>Ferramenta</option><option>Material</option><option>Missão</option><option>Outro</option></select></label>
               <label className="field">Quantidade<input type="number" min="1" max="999" value={itemQuantity} onChange={e => setItemQuantity(e.target.value)}/></label>
@@ -466,7 +500,7 @@ function App() {
               </article>)}
             </div>}
           </section>
-          <p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
+          <div className="inventory-finish"><div><strong>Preparação dos itens</strong><small>Revise armas, armaduras, escudo, suprimentos e moedas. Você poderá alterar tudo durante a campanha.</small></div><button className="primary-btn" onClick={finishPreparation} disabled={!active.character || !aiVerified}>Concluir e liberar o Mestre <Sparkles size={16}/></button></div><p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
         </div>) }
         {panel === "world" && <div className="world-page">
           <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
