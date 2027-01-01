@@ -8,6 +8,7 @@ import {
 } from "./game/character";
 import { resolveCheck } from "./game/dice";
 import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from "./game/ai/master";
+import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean };
 type Currency = { pc: number; pp: number; po: number };
@@ -70,6 +71,8 @@ function App() {
   const [itemQuantity, setItemQuantity] = useState("1");
   const [itemWeight, setItemWeight] = useState("0");
   const [itemDescription, setItemDescription] = useState("");
+  const [worldSearch, setWorldSearch] = useState("");
+  const [worldCategory, setWorldCategory] = useState<WorldCategory | "Todos">("Todos");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -449,7 +452,13 @@ function App() {
           </section>
           <p className="inventory-footnote">O inventário é um registro manual nesta versão. O Mestre de IA ainda não adiciona nem remove itens automaticamente; isso evita alterações não autorizadas na ficha.</p>
         </div>) }
-        {panel === "world" && <div className="placeholder-panel"><Map size={30}/><h2>O mundo de Aethoria</h2><p>Mapa, locais descobertos, diário e missões da campanha.</p></div>}
+        {panel === "world" && <div className="world-page">
+          <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
+          <div className="world-tools"><input value={worldSearch} onChange={e => setWorldSearch(e.target.value)} placeholder="Pesquisar no compêndio…" aria-label="Pesquisar no compêndio"/><select value={worldCategory} onChange={e => setWorldCategory(e.target.value as WorldCategory | "Todos")} aria-label="Filtrar categoria"><option>Todos</option><option value="Continente">Continentes</option><option value="História">História</option><option value="Magia">Magia</option><option value="Religião">Religiões</option><option value="Facção">Facções</option><option value="Região">Regiões</option></select></div>
+          <div className="world-grid">{WORLD_ENTRIES.filter(entry => (worldCategory === "Todos" || entry.category === worldCategory) && (entry.title + " " + entry.summary + " " + entry.detail).toLocaleLowerCase("pt-BR").includes(worldSearch.toLocaleLowerCase("pt-BR"))).map(entry => <article className="world-card" key={entry.title}><span className="world-category">{entry.category}</span><h3>{entry.title}</h3><p>{entry.summary}</p><details><summary>Conhecer mais</summary><p>{entry.detail}</p></details></article>)}</div>
+          {WORLD_ENTRIES.filter(entry => (worldCategory === "Todos" || entry.category === worldCategory) && (entry.title + " " + entry.summary + " " + entry.detail).toLocaleLowerCase("pt-BR").includes(worldSearch.toLocaleLowerCase("pt-BR"))).length === 0 && <div className="world-empty">Nenhum registro encontrado. Tente outro termo ou categoria.</div>}
+          <p className="world-footnote">Este compêndio apresenta informações de referência do cenário. Descobertas, rumores, segredos e conhecimentos individuais devem ser registrados separadamente durante a campanha.</p>
+        </div>}
         {panel === "settings" && <div className="settings-page">
           <div className="settings-heading"><p className="eyebrow">CONFIGURAÇÃO DO MESTRE</p><h2>Conectar Mestre de IA</h2><p>Escolha um provedor e um modelo. As configurações do modelo são salvas neste aparelho; a chave permanece apenas na memória desta sessão.</p></div>
           <section className="settings-card">
