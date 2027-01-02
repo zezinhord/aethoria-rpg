@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil, Dices, Swords } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil, Dices, Swords, Download, Upload } from "lucide-react";
 import {
   ABILITIES, BACKGROUNDS, CLASSES, DEFAULT_SCORES, SPECIES,
   abilityModifier, abilityCost, pointsSpent, applyOriginBonuses,
@@ -11,7 +11,8 @@ import { askAethoriaMaster, testAethoriaMasterConnection, type AIProvider } from
 import { WORLD_ENTRIES, type WorldCategory } from "./game/world";
 import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from "./game/progression";
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
-import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
+import { createSceneIllustration, loadSceneIllustration, exportSceneIllustrations, restoreSceneIllustrations } from "./game/illustration";
+import { parseCampaignBackup, CAMPAIGN_BACKUP_FORMAT, CAMPAIGN_BACKUP_VERSION } from "./game/campaign-backup";
 import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
 import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage, scaleDamageExpression, resolveDeathSavingThrow, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
 import { applyCampaignMemoryUpdates, type CampaignMemoryEntry, type CampaignMemoryCategory } from "./game/campaign-memory";
@@ -83,6 +84,8 @@ function App() {
   const [panel, setPanel] = useState<Panel>("journey");
   const [draft, setDraft] = useState("");
   const [showNew, setShowNew] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const backupFileInput = useRef<HTMLInputElement>(null);
   const [newName, setNewName] = useState("Minha primeira campanha");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [editingCharacter, setEditingCharacter] = useState(false);
@@ -319,6 +322,95 @@ function App() {
     setAiVerified(false);
     setAiNotice("");
     setAiError("");
+  }
+
+  async function exportActiveCampaignBackup() {
+    if (!active || backupBusy) return;
+    setBackupBusy(true);
+    setAiError("");
+    setAiNotice("");
+    try {
+      const imageIds = [
+        ...(active.portraitId ? [active.portraitId] : []),
+        ...active.messages.map(message => message.imageId).filter((id): id is string => !!id)
+      ];
+      const images = await exportSceneIllustrations(imageIds);
+      const backup = {
+        format: CAMPAIGN_BACKUP_FORMAT,
+        version: CAMPAIGN_BACKUP_VERSION,
+        exportedAt: new Date().toISOString(),
+        campaign: active,
+        images
+      };
+      const contents = JSON.stringify(backup, null, 2);
+      if (contents.length > 100 * 1024 * 1024) {
+        throw new Error("Este backup ultrapassa 100 MB. Remova algumas ilustrações antes de exportar.");
+      }
+      const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      const safeName = active.name.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "campanha";
+      anchor.href = url;
+      anchor.download = "aethoria-" + safeName + "-backup.json";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setAiNotice("Backup de " + active.name + " exportado. Guarde o arquivo fora do aparelho.");
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "Não foi possível exportar o backup.");
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function importCampaignBackup(file: File) {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    setAiError("");
+    setAiNotice("");
+    try {
+      if (file.size <= 0 || file.size > 100 * 1024 * 1024) {
+        throw new Error("O arquivo precisa ter conteúdo e não pode ultrapassar 100 MB.");
+      }
+      const parsed = parseCampaignBackup(JSON.parse(await file.text()));
+      const original = parsed.campaign;
+      const importedId = crypto.randomUUID();
+      const restoredImages = await restoreSceneIllustrations(parsed.images);
+      const existingNames = new Set(campaigns.map(campaign => campaign.name.toLocaleLowerCase("pt-BR")));
+      let importedName = String(original.name).slice(0, 90);
+      if (existingNames.has(importedName.toLocaleLowerCase("pt-BR"))) importedName = (importedName.slice(0, 78) + " (restaurada)").slice(0, 100);
+      const originalMessages = original.messages as Campaign["messages"];
+      const restoredMessages = originalMessages.map(message => {
+        if (!message.imageId) return message;
+        const imageId = restoredImages[message.imageId];
+        if (!imageId) {
+          const { imageId: _missingImage, ...withoutImage } = message;
+          return withoutImage;
+        }
+        return { ...message, imageId };
+      });
+      const originalPortraitId = typeof original.portraitId === "string" ? original.portraitId : undefined;
+      const restoredCampaign = {
+        ...original,
+        id: importedId,
+        name: importedName,
+        updatedAt: new Date().toISOString(),
+        messages: restoredMessages,
+        portraitId: originalPortraitId ? restoredImages[originalPortraitId] : undefined
+      } as Campaign;
+      setCampaigns(current => [restoredCampaign, ...current]);
+      setActiveId(importedId);
+      setPanel("journey");
+      setAiApiKey("");
+      setAiVerified(false);
+      setAiNotice("Campanha restaurada como uma nova cópia. Conecte e valide sua API para continuar a jornada.");
+      setMobileMenu(false);
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : "Não foi possível restaurar este backup.");
+    } finally {
+      setBackupBusy(false);
+    }
   }
 
   function deleteCampaign(id: string) {
@@ -993,6 +1085,9 @@ function App() {
     <aside className={mobileMenu ? "sidebar open" : "sidebar"}>
       <div className="brand"><div className="brand-mark">A</div><div><strong>AETHORIA</strong><small>RPG SOLO</small></div><button className="icon-btn close-menu" onClick={() => setMobileMenu(false)}><X size={18}/></button></div>
       <button className="new-campaign" onClick={() => setShowNew(true)} disabled={!aiVerified}><Plus size={17}/> Nova campanha</button>
+      <button className="backup-side-btn" onClick={() => backupFileInput.current?.click()} disabled={backupBusy}><Upload size={15}/> {backupBusy ? "Processando backup…" : "Importar backup"}</button>
+      <button className="backup-side-btn" onClick={() => void exportActiveCampaignBackup()} disabled={!active || backupBusy}><Download size={15}/> Exportar campanha</button>
+      <input ref={backupFileInput} className="backup-file-input" type="file" accept="application/json,.json" onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; if (file) void importCampaignBackup(file); }} />
       <div className="side-label">CAMPANHAS</div>
       <div className="campaign-list">
         {campaigns.length === 0 && <p className="muted empty-small">Suas jornadas aparecerão aqui.</p>}
