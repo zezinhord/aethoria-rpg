@@ -182,6 +182,9 @@ function App() {
     const outgoingText = (overrideText ?? draft).trim();
     if (!active || !outgoingText || aiBusy) return false;
     if (active.pendingCheck) { setAiError("Resolva o teste solicitado pelo Mestre antes de declarar outra ação."); return false; }
+    const combatAction = !!active.combat?.active;
+    if (combatAction && currentCombatant?.side !== "hero") { setAiError("Ainda não é o turno do personagem. Acompanhe a ordem no painel Combate."); setPanel("combat"); return false; }
+    if (combatAction && active.combat?.actionUsed) { setAiError("A ação principal deste turno já foi utilizada. Use uma ação bônus disponível ou encerre o turno."); setPanel("combat"); return false; }
     if (!aiVerified || !aiApiKey.trim()) { setAiError("A API precisa estar conectada para iniciar ou continuar a jornada."); setPanel("settings"); return false; }
     if (!active.setupComplete) { setAiError("Conclua a criação do personagem e a preparação do inventário antes de conversar com o Mestre."); setPanel(active.character ? "inventory" : "character"); return false; }
     if (!active.character) {
@@ -235,6 +238,7 @@ function App() {
         ...c,
         updatedAt: new Date().toISOString(),
         pendingCheck: reply.check,
+        combat: combatAction && c.combat ? { ...c.combat, actionUsed: true } : c.combat,
         messages: [...c.messages, { role: "player", text }, { role: "master", text: answer }]
       } : c));
       setDraft("");
@@ -444,6 +448,17 @@ function App() {
   async function castSpell(spellId: string) {
     if (!active?.character || aiBusy) return;
     const spell = SPELLS.find(entry => entry.id === spellId);
+    if (active.combat?.active) {
+      if (spell?.combatEffect) {
+        setCombatSpellId(spellId);
+        setPanel("combat");
+        setAiError("Durante o combate, conjure esta magia pelo bloco Conjuração em combate para gastar a ação e o espaço corretamente.");
+      } else {
+        setPanel("combat");
+        setAiError("Esta magia ainda não possui resolução mecânica de combate. Use-a fora de encontros ou aguarde sua integração.");
+      }
+      return;
+    }
     if (!spell || !(active.spellbook ?? []).includes(spellId)) return;
     if (!spellcastingAbility(active.character.className)) return;
     const used = active.spellSlotsUsed ?? {};
