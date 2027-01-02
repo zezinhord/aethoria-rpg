@@ -10,6 +10,9 @@ export type Combatant = {
   initiative: number;
   initiativeModifier: number;
   initiativeDie?: number;
+  dying?: boolean;
+  stable?: boolean;
+  dead?: boolean;
   attackBonus?: number;
   damage?: string;
 };
@@ -125,14 +128,51 @@ export function scaleDamageExpression(expression: string, additionalDice: number
   return `${count}d${sides}${flat > 0 ? "+" + flat : flat < 0 ? String(flat) : ""}`;
 }
 
+export type DeathSaveState = {
+  successes: number;
+  failures: number;
+  stable: boolean;
+  dead: boolean;
+};
+
+export type DeathSaveResult = {
+  d20: number;
+  state: DeathSaveState;
+  regainedConsciousness: boolean;
+};
+
+export function resolveDeathSavingThrow(d20: number, previous: DeathSaveState): DeathSaveResult {
+  if (!Number.isInteger(d20) || d20 < 1 || d20 > 20) throw new Error("Resultado de salvaguarda contra morte inválido.");
+  if (previous.dead || previous.stable) throw new Error("Este personagem não pode realizar outra salvaguarda contra morte.");
+  if (d20 === 20) {
+    return { d20, state: { successes: 0, failures: 0, stable: false, dead: false }, regainedConsciousness: true };
+  }
+  const successes = previous.successes + (d20 >= 10 ? 1 : 0);
+  const failures = previous.failures + (d20 === 1 ? 2 : d20 < 10 ? 1 : 0);
+  return {
+    d20,
+    state: {
+      successes,
+      failures,
+      stable: successes >= 3,
+      dead: failures >= 3
+    },
+    regainedConsciousness: false
+  };
+}
+
 export function nextLivingTurn(encounter: CombatEncounter): CombatEncounter {
-  const living = encounter.combatants.filter(combatant => combatant.currentHp > 0);
-  const enemies = living.filter(combatant => combatant.side === "enemy");
-  if (!enemies.length || !living.some(combatant => combatant.side === "hero")) {
+  const enemies = encounter.combatants.filter(combatant => combatant.side === "enemy" && combatant.currentHp > 0);
+  const hero = encounter.combatants.find(combatant => combatant.side === "hero");
+  const heroCanSave = !!hero && hero.currentHp <= 0 && !!hero.dying && !hero.stable && !hero.dead;
+  if (!hero || hero.dead || (hero.currentHp <= 0 && !heroCanSave)) {
+    return { ...encounter, active: false, actionUsed: false, bonusActionUsed: false };
+  }
+  if (!enemies.length && !heroCanSave) {
     return { ...encounter, active: false, actionUsed: false, bonusActionUsed: false };
   }
   const ordered = encounter.combatants;
-  if (!ordered.length) return { ...encounter, active: false, actionUsed: false };
+  if (!ordered.length) return { ...encounter, active: false, actionUsed: false, bonusActionUsed: false };
   let index = encounter.turnIndex;
   let round = encounter.round;
   for (let attempts = 0; attempts < ordered.length; attempts += 1) {
@@ -141,9 +181,16 @@ export function nextLivingTurn(encounter: CombatEncounter): CombatEncounter {
       index = 0;
       round += 1;
     }
-    if (ordered[index].currentHp > 0) {
+    const candidate = ordered[index];
+    const canAct = candidate.currentHp > 0 || (
+      candidate.side === "hero" && candidate.dying === true && candidate.stable !== true && candidate.dead !== true
+    );
+    if (canAct) {
       return { ...encounter, turnIndex: index, round, actionUsed: false, bonusActionUsed: false };
     }
   }
-  return { ...encounter, active: false, actionUsed: false };
+  if (heroCanSave) {
+    return { ...encounter, active: true, turnIndex: encounter.combatants.findIndex(item => item.side === "hero"), round: round + 1, actionUsed: false, bonusActionUsed: false };
+  }
+  return { ...encounter, active: false, actionUsed: false, bonusActionUsed: false };
 }
