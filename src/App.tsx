@@ -17,7 +17,7 @@ import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage,
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null; combat?: CombatEncounter | null };
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; heroStory?: string; playerIntent?: string; openingStarted?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null; combat?: CombatEncounter | null };
 type Panel = "journey" | "character" | "inventory" | "combat" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
@@ -204,7 +204,10 @@ function App() {
     setAiError("");
     setAiNotice("");
     try {
-      const history = active.messages
+      const priorMessages = !active.openingStarted
+        ? active.messages.filter(message => !(message.role === "master" && message.text.startsWith("A chuva cai sobre as estradas de Eldrath.")))
+        : active.messages;
+      const history = priorMessages
         .filter(message => message.role === "master" || message.role === "player" || message.role === "roll")
         .slice(-40)
         .map(message => ({
@@ -218,6 +221,8 @@ function App() {
         apiKey: aiApiKey,
         character: active.character,
         campaignName: active.name,
+        characterBackstory: active.heroStory ?? "",
+        playerObjective: active.playerIntent ?? "",
         messages: [...history, { role: "user", content: text }]
       });
 
@@ -235,13 +240,19 @@ function App() {
         setRollProficient(false);
         setRollAdvantage("normal");
       }
-      setCampaigns(current => current.map(c => c.id === active.id ? {
-        ...c,
-        updatedAt: new Date().toISOString(),
-        pendingCheck: reply.check,
-        combat: combatAction && c.combat ? { ...c.combat, actionUsed: true } : c.combat,
-        messages: [...c.messages, { role: "player", text }, { role: "master", text: answer }]
-      } : c));
+      setCampaigns(current => current.map(c => {
+        if (c.id !== active.id) return c;
+        const previousMessages = !active.openingStarted
+          ? c.messages.filter(message => !(message.role === "master" && message.text.startsWith("A chuva cai sobre as estradas de Eldrath.")))
+          : c.messages;
+        return {
+          ...c,
+          updatedAt: new Date().toISOString(),
+          pendingCheck: reply.check,
+          combat: combatAction && c.combat ? { ...c.combat, actionUsed: true } : c.combat,
+          messages: [...previousMessages, { role: "player", text }, { role: "master", text: answer }]
+        };
+      }));
       setDraft("");
       setAiVerified(true);
       return true;
@@ -556,11 +567,48 @@ function App() {
     } : c));
   }
 
+  function updateCampaignText(field: "heroStory" | "playerIntent", value: string) {
+    if (!active) return;
+    setCampaigns(current => current.map(c => c.id === active.id
+      ? { ...c, [field]: value, updatedAt: new Date().toISOString() }
+      : c));
+  }
+
+  async function beginAdventure() {
+    if (!active || aiBusy) return;
+    const heroStory = (active.heroStory ?? "").trim();
+    const playerIntent = (active.playerIntent ?? "").trim();
+    if (!heroStory) { setAiError("Conte ao Mestre a história do seu personagem antes de começar."); return; }
+    if (!playerIntent) { setAiError("Diga ao Mestre o que você deseja buscar ou fazer na aventura."); return; }
+    if (!aiVerified || !aiApiKey.trim()) { setPanel("settings"); setAiError("Reconecte e valide a API antes de iniciar a aventura."); return; }
+
+    const openingPrompt = [
+      "ABERTURA PERSONALIZADA DA CAMPANHA — PRIMEIRA INTERAÇÃO",
+      "HISTÓRIA DO PERSONAGEM, CONTADA PELO JOGADOR:",
+      heroStory,
+      "O QUE O JOGADOR DESEJA FAZER OU VIVER:",
+      playerIntent,
+      "DIRETRIZES PARA ESTA ABERTURA:",
+      "Comece a aventura a partir dessas informações. Conecte a primeira cena à origem, às motivações, aos vínculos e ao objetivo declarados, sem contradizer a ficha ou inventar como fatos detalhes que o jogador não contou.",
+      "Escolha um local, situação e personagens coerentes com essa história e com o mundo de Aethoria. Não imponha uma profecia, missão principal, vilão ou destino obrigatório. O objetivo declarado orienta a campanha, mas não garante sucesso nem obriga o mundo a cooperar.",
+      "Apresente uma cena concreta e imersiva, com algo acontecendo agora e uma oportunidade clara para o jogador agir. Não decida ações, falas ou pensamentos do protagonista. Não faça novamente perguntas já respondidas. Se houver lacuna importante, deixe espaço para o jogador esclarecer durante a história."
+    ].join("\n\n");
+
+    const started = await sendMessage(openingPrompt);
+    if (started) {
+      setCampaigns(current => current.map(c => c.id === active.id
+        ? { ...c, openingStarted: true, updatedAt: new Date().toISOString() }
+        : c));
+    }
+  }
+
   function finishPreparation() {
     if (!active?.character) { setPanel("character"); return; }
     if (!(active.inventory ?? []).length) { setPanel("inventory"); setAiError("Adicione ao menos um item ao inventário antes de iniciar a jornada."); return; }
     if (!aiVerified || !aiApiKey.trim()) { setPanel("settings"); setAiError("Reconecte e teste a API antes de iniciar a jornada."); return; }
-    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, setupComplete: true, updatedAt: new Date().toISOString(), messages: c.messages.length ? c.messages : [{ role: "master", text: `A chuva cai sobre as estradas de Eldrath. Ao longe, as luzes de uma pequena hospedaria anunciam abrigo para a noite. ${c.character?.name ? `${c.character.name}, sua história em Aethoria começa agora.` : "A jornada começa com uma escolha."}` }] } : c));
+    setCampaigns(current => current.map(c => c.id === active.id
+      ? { ...c, setupComplete: true, updatedAt: new Date().toISOString() }
+      : c));
     setPanel("journey");
     setAiError("");
   }
@@ -959,7 +1007,17 @@ function App() {
         <div className="welcome-foot">AETHORIA · ANO 8.417 · ERA DAS FRONTEIRAS</div>
       </div> : <>
         <nav className="tabbar">{nav.map(item => <button key={item.id} className={panel === item.id ? "tab active" : "tab"} onClick={() => setPanel(item.id)}><item.icon size={16}/><span>{item.label}</span></button>)}</nav>
-        {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
+        {panel === "journey" && <div className="journey">{!aiVerified || !active.setupComplete ? <div className="setup-gate"><p className="eyebrow">PREPARAÇÃO DA CAMPANHA</p><h2>Antes da primeira cena</h2><p>O Aethoria libera o Mestre somente depois que a conexão de IA estiver validada, o protagonista criado e os equipamentos revisados.</p><div className="setup-steps"><div className={!aiVerified ? "setup-step pending" : "setup-step done"}><strong>1. Conexão com a IA</strong><span>{aiVerified ? "Conexão validada nesta sessão" : "Configure e teste a chave de API"}</span><button className="secondary-btn" onClick={() => setPanel("settings")}>Configurar API</button></div><div className={active.character ? "setup-step done" : "setup-step pending"}><strong>2. Criar personagem</strong><span>{active.character ? `${active.character.name} · ${active.character.className}` : "Defina espécie, classe e atributos"}</span><button className="secondary-btn" onClick={() => { beginCharacterEdit(); setPanel("character"); }}> {active.character ? "Revisar personagem" : "Criar personagem"}</button></div><div className={(active.inventory ?? []).length ? "setup-step done" : "setup-step pending"}><strong>3. Preparar inventário</strong><span>{(active.inventory ?? []).length ? `${(active.inventory ?? []).length} tipo(s) de item cadastrado(s)` : "Escolha armas, armaduras e suprimentos"}</span><button className="secondary-btn" onClick={() => setPanel("inventory")}>Organizar itens</button></div></div><button className="primary-btn" onClick={finishPreparation} disabled={!aiVerified || !active.character}>Concluir preparação e iniciar jornada <Sparkles size={16}/></button><small className="setup-note">Você pode voltar e alterar ficha e inventário depois. A IA não poderá editar esses dados sem sua confirmação.</small></div> : !active.openingStarted ? <div className="opening-gate">
+            <p className="eyebrow">ANTES DA PRIMEIRA CENA · SUA HISTÓRIA</p>
+            <h2>Como sua jornada começa?</h2>
+            <p className="opening-intro">O Mestre quer conhecer seu personagem e entender o tipo de aventura que você procura. Não existe uma história certa: suas respostas orientarão a cena inicial, os primeiros encontros e os caminhos que poderão surgir.</p>
+            <div className="opening-character"><span>PERSONAGEM</span><strong>{active.character?.name ?? "Aventureiro"} · {active.character?.species ?? "Espécie não definida"} · {active.character?.className ?? "Classe não definida"}</strong></div>
+            <label className="opening-field"><span>1. Conte a história do seu personagem</span><small>De onde veio? Como era sua vida antes da aventura? O que marcou seu passado? Pode incluir família, amizades, perdas, segredos, crenças, personalidade ou acontecimentos importantes.</small><textarea className="opening-textarea" value={active.heroStory ?? ""} onChange={e => updateCampaignText("heroStory", e.target.value)} maxLength={3000} rows={6} placeholder="Meu personagem nasceu em... Antes de chegar aqui, ele..." /></label>
+            <label className="opening-field"><span>2. O que você quer fazer ou viver em Aethoria?</span><small>Conte seus objetivos e o tipo de experiência que procura. Você pode buscar alguém, explorar terras desconhecidas, enriquecer, proteger uma pessoa, descobrir um mistério, conquistar influência ou simplesmente descobrir o que acontece.</small><textarea className="opening-textarea" value={active.playerIntent ?? ""} onChange={e => updateCampaignText("playerIntent", e.target.value)} maxLength={2000} rows={4} placeholder="Quero começar tentando... Gostaria que a aventura tivesse..." /></label>
+            <div className="opening-footer"><span>{(active.heroStory ?? "").length}/3000 · {(active.playerIntent ?? "").length}/2000 caracteres</span><button className="primary-btn" onClick={() => void beginAdventure()} disabled={aiBusy || !(active.heroStory ?? "").trim() || !(active.playerIntent ?? "").trim()}>{aiBusy ? "O Mestre está preparando sua entrada…" : "O Mestre, comece minha aventura"} <Sparkles size={16}/></button></div>
+            {aiError && <p className="composer-error">{aiError}</p>}
+            <small className="setup-note">Suas respostas ficam salvas nesta campanha. Você continuará livre para mudar de objetivo e tomar qualquer decisão durante o jogo.</small>
+          </div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p>{m.imageId && <StoredSceneImage imageId={m.imageId} />}{m.role === "master" && <button className="illustrate-btn" onClick={() => void illustrateScene(i,m.text)} disabled={imageBusyIndex !== null || !!m.imageId}>{imageBusyIndex === i ? "Gerando ilustração…" : m.imageId ? "Cena ilustrada" : "Ilustrar cena"}</button>}</article>)}</div>
           <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy || !!active.pendingCheck}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy || !!active.pendingCheck}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
