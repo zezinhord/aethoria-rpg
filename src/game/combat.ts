@@ -9,6 +9,7 @@ export type Combatant = {
   ac: number;
   initiative: number;
   initiativeModifier: number;
+  initiativeDie?: number;
   attackBonus?: number;
   damage?: string;
 };
