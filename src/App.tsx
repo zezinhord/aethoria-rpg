@@ -14,10 +14,11 @@ import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/s
 import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
 import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
 import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage, scaleDamageExpression, resolveDeathSavingThrow, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
+import { applyCampaignMemoryUpdates, type CampaignMemoryEntry, type CampaignMemoryCategory } from "./game/campaign-memory";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; heroStory?: string; playerIntent?: string; openingStarted?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null; combat?: CombatEncounter | null };
+type Campaign = { id: string; name: string; updatedAt: string; memory?: CampaignMemoryEntry[]; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; heroStory?: string; playerIntent?: string; openingStarted?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null; combat?: CombatEncounter | null };
 type Panel = "journey" | "character" | "inventory" | "combat" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
@@ -40,6 +41,7 @@ const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
 ];
 const abilityLabel = (key: AbilityKey) => ABILITIES.find(item => item.key === key)?.label ?? key;
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
+const MEMORY_CATEGORY_LABELS: Record<CampaignMemoryCategory, string> = { npc: "NPC", location: "Local", faction: "Facção", quest: "Missão", event: "Acontecimento", relationship: "Relação", promise: "Promessa", clue: "Pista" };
 const WEAPON_PROFICIENCY: Record<string, string[]> = {
   "Espada longa": ["Bárbaro", "Bardo", "Guerreiro", "Paladino", "Patrulheiro", "Ladino"],
   "Espada curta": ["Bárbaro", "Bardo", "Guerreiro", "Monge", "Paladino", "Patrulheiro", "Ladino"],
@@ -223,6 +225,7 @@ function App() {
         campaignName: active.name,
         characterBackstory: active.heroStory ?? "",
         playerObjective: active.playerIntent ?? "",
+        campaignMemory: active.memory ?? [],
         messages: [...history, { role: "user", content: text }]
       });
 
@@ -250,6 +253,7 @@ function App() {
           updatedAt: new Date().toISOString(),
           pendingCheck: reply.check,
           combat: combatAction && c.combat ? { ...c.combat, actionUsed: true } : c.combat,
+          memory: applyCampaignMemoryUpdates(c.memory, reply.memoryUpdates),
           messages: [...previousMessages, { role: "player", text }, { role: "master", text: answer }]
         };
       }));
@@ -1018,6 +1022,7 @@ function App() {
             {aiError && <p className="composer-error">{aiError}</p>}
             <small className="setup-note">Suas respostas ficam salvas nesta campanha. Você continuará livre para mudar de objetivo e tomar qualquer decisão durante o jogo.</small>
           </div> : <><div className="story-heading"><div><p className="eyebrow">CAPÍTULO I · O COMEÇO</p><h2>{active.name}</h2></div><span className="chapter-tag">AETHORIA</span></div>
+          <details className="campaign-memory"><summary><span>MEMÓRIA DA CAMPANHA</span><strong>{(active.memory ?? []).length} registros persistentes</strong></summary>{(active.memory ?? []).length ? <div className="campaign-memory-list">{(active.memory ?? []).slice(0, 12).map(entry => <article className="campaign-memory-entry" key={entry.id}><div><span>{MEMORY_CATEGORY_LABELS[entry.category]} · {entry.certainty === "confirmed" ? "Confirmado" : entry.certainty === "rumor" ? "Rumor" : entry.certainty === "belief" ? "Crença" : "Não verificado"} · {entry.resolved ? "Encerrado" : "Ativo"}</span><strong>{entry.name}</strong></div><p>{entry.summary}</p><small>Conhecido por: {entry.knownBy}</small></article>)}</div> : <p className="campaign-memory-empty">Ainda não há registros. O Mestre irá guardar personagens, lugares, missões, relações e acontecimentos relevantes à medida que a campanha avançar.</p>}</details>
           <div className="messages">{active.messages.map((m, i) => <article key={i} className={m.role === "master" ? "message master" : m.role === "roll" ? "message roll" : "message player"}><span className="message-label">{m.role === "master" ? "MESTRE" : m.role === "roll" ? "SISTEMA DE REGRAS" : "VOCÊ"}</span><p>{m.text}</p>{m.imageId && <StoredSceneImage imageId={m.imageId} />}{m.role === "master" && <button className="illustrate-btn" onClick={() => void illustrateScene(i,m.text)} disabled={imageBusyIndex !== null || !!m.imageId}>{imageBusyIndex === i ? "Gerando ilustração…" : m.imageId ? "Cena ilustrada" : "Ilustrar cena"}</button>}</article>)}</div>
           <div className="composer"><textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="Descreva o que seu personagem faz..." rows={2} disabled={aiBusy || !!active.pendingCheck}/><div className="composer-actions"><button className="roll-open-btn" onClick={() => { if (active.pendingCheck) { setRollAbility(active.pendingCheck.ability); setRollDC(String(active.pendingCheck.dc)); setShowRoll(true); } }} disabled={!active.character || !active.pendingCheck || aiBusy} title={active.pendingCheck ? "Resolver o teste solicitado pelo Mestre" : "Aguarde o Mestre solicitar um teste"}><Dices size={17}/><span>{active.pendingCheck ? "Resolver teste" : "Sem teste pendente"}</span></button><button className="send-btn" onClick={() => void sendMessage()} disabled={!draft.trim() || aiBusy || !!active.pendingCheck}>{aiBusy ? <span className="send-spinner"/> : <Send size={18}/>}</button></div></div>
           {aiError && <p className="composer-error">{aiError}</p>}
