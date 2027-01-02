@@ -642,7 +642,7 @@ function App() {
     void narrateCombatOutcome("O encontro começou. A ordem de iniciativa é: " + combatants.map(item => item.name + " (" + item.initiative + ")").join(", ") + ".");
   }
 
-  async function narrateCombatOutcome(outcome: string) {
+  async async function narrateCombatOutcome(outcome: string) {
     if (!active || !aiVerified || !aiApiKey.trim()) { setAiError("O resultado foi salvo. Reconecte a API para o Mestre narrar as consequências."); return; }
     setAiBusy(true); setAiError("");
     try {
@@ -678,7 +678,7 @@ function App() {
     const combatants = encounter.combatants.map(item => item.id === target.id ? { ...item, currentHp: remainingHp } : item);
     const defeated = combatants.filter(item => item.side === "enemy").every(item => item.currentHp <= 0);
     const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: !defeated && (combatants.find(item => item.side === "hero")?.currentHp ?? 0) > 0 };
-    const log = "ATAQUE DO PERSONAGEM: " + active.character.name + " usa " + weapon.name + " contra " + target.name + ". d20 " + d20 + " + bônus "+ signed(bonus) + " (proficiência " + (proficient ? "aplicada" : "não aplicada") + ") = " + attack.total + " contra CA  + target.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV restantes do alvo: " + remainingHp + "/" + target.maxHp + "." : "") + (defeated ? " Todos os inimigos foram derrotados." : "");
+    const log = "ATAQUE DO PERSONAGEM: " + active.character.name + " usa " + weapon.name + " contra " + target.name + ". d20 " + d20 + " + bônus "+ signed(bonus) + " (proficiência " + (proficient ? "aplicada" : "não aplicada") + ") = " + attack.total + " contra CA " + target.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV restantes do alvo: " + remainingHp + "/" + target.maxHp + "." : "") + (defeated ? " Todos os inimigos foram derrotados." : "");
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
     setAiError(""); void narrateCombatOutcome(log);
   }
