@@ -356,6 +356,7 @@ function App() {
       hitDiceUsed: active.character?.hitDiceUsed ?? 0,
       asiBonuses: active.character?.asiBonuses,
       asiChoicesDue: active.character?.asiChoicesDue ?? 0,
+      deathSaves: active.character?.deathSaves,
       baseScores: { ...baseScores }, bonusPrimary, bonusSecondary,
       scores: finalScores,
       createdAt: active.character?.createdAt ?? new Date().toISOString()
@@ -407,7 +408,9 @@ function App() {
 
   function takeLongRest() {
     if (!active?.character || active.pendingCheck || aiBusy) return;
+    if (active.character.deathSaves?.dead) { setAiError("Um personagem morto não pode recuperar PV com descanso."); return; }
     const result = applyLongRest(active.character);
+    result.character.deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: result.character, spellSlotsUsed: {}, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: `DESCANSO LONGO: PV restaurados para ${result.character.maxHp}. ${result.recoveredHitDice} Dado(s) de Vida recuperado(s). Espaços de magia restaurados.` }] } : c));
     setAiError("");
     setAiNotice(`Descanso longo concluído. ${result.recoveredHitDice} Dado(s) de Vida recuperado(s); PV e espaços de magia restaurados.`);
@@ -415,6 +418,8 @@ function App() {
 
   function useHealingPotion(itemId: string) {
     if (!active?.character || aiBusy || active.pendingCheck) return;
+    if (active.combat?.active) { setPanel("combat"); setAiError("Durante o combate, a poção consome a ação principal. Use o botão no painel Combate."); return; }
+    if (active.character.deathSaves?.dead) { setAiError("Uma poção não pode reviver um personagem morto."); return; }
     const potion = (active.inventory ?? []).find(item => item.id === itemId && item.name.toLocaleLowerCase().includes("poção de cura") && item.quantity > 0);
     if (!potion) return;
     const roll = () => Math.floor(Math.random() * 4) + 1;
@@ -424,7 +429,7 @@ function App() {
     const maxHp = active.character.maxHp ?? initialHitPoints(active.character);
     const newHp = Math.min(maxHp, oldHp + healed);
     const actual = newHp - oldHp;
-    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: { ...c.character!, currentHp: newHp }, inventory: (c.inventory ?? []).map(item => item.id === itemId ? { ...item, quantity: item.quantity - 1 } : item).filter(item => item.quantity > 0), updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: `POÇÃO DE CURA: 2d4 + 2 = ${dice[0]} + ${dice[1]} + 2 = ${healed}. Recuperação efetiva: ${actual} PV. PV atuais: ${newHp}/${maxHp}. Uma poção foi consumida.` }] } : c));
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, character: { ...c.character!, currentHp: newHp, deathSaves: newHp > 0 ? { successes: 0, failures: 0, stable: false, dead: false } : c.character!.deathSaves }, inventory: (c.inventory ?? []).map(item => item.id === itemId ? { ...item, quantity: item.quantity - 1 } : item).filter(item => item.quantity > 0), updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: `POÇÃO DE CURA: 2d4 + 2 = ${dice[0]} + ${dice[1]} + 2 = ${healed}. Recuperação efetiva: ${actual} PV. PV atuais: ${newHp}/${maxHp}. Uma poção foi consumida.` }] } : c));
     setAiError("");
     setAiNotice(`Poção consumida: recuperou ${actual} PV (${dice[0]} + ${dice[1]} + 2).`);
   }
@@ -966,6 +971,8 @@ function App() {
           {!editingCharacter && active.character ? <div className="character-sheet">
             <div className="character-title-row"><div><p className="eyebrow">FICHA DE AVENTUREIRO · NÍVEL {active.character.level}</p><h2>{active.character.name}</h2><p className="character-subtitle">{active.character.species} · {active.character.className} · {active.character.background}</p></div><div className="character-actions"><button className="secondary-btn" onClick={() => void illustrateCharacter()} disabled={imageBusyIndex !== null || !aiApiKey.trim()}>{imageBusyIndex === -1 ? "Gerando retrato…" : active.portraitId ? "Refazer retrato" : "Gerar retrato"}</button><button className="secondary-btn" onClick={beginCharacterEdit}><Pencil size={15}/> Editar</button></div></div>
             {active.portraitId && <StoredSceneImage imageId={active.portraitId}/>}
+            {active.character.deathSaves?.dead && <p className="composer-error">Este personagem morreu. Ele não pode recuperar PV com descanso ou poções.</p>}
+            {active.character.deathSaves?.stable && <p className="settings-success">Estabilizado: inconsciente com 0 PV. Receber cura recupera a consciência.</p>}
             <div className="identity-grid">
               <div><span>ESPÉCIE</span><strong>{active.character.species}</strong></div>
               <div><span>CLASSE</span><strong>{active.character.className}</strong></div>
@@ -1092,7 +1099,7 @@ function App() {
                 <div><strong>{combatant.name}{combatant.side === "hero" ? " · Personagem" : ""}</strong><small>Iniciativa {combatant.initiative} · CA {combatant.ac} · {combatant.currentHp}/{combatant.maxHp} PV{combatant.currentHp <= 0 ? " · derrotado" : ""}</small></div><span className="combat-side">{combatant.currentHp <= 0 ? "0 PV" : index === encounter.turnIndex ? "Turno" : combatant.side === "hero" ? "Aliado" : "Inimigo"}</span>
               </article>)}
             </section>
-            {currentCombatant?.side === "hero" && <section className="combat-actions">
+            {currentCombatant?.side === "hero" && currentCombatant.currentHp > 0 && <section className="combat-actions">
               <h3>Turno de {active.character.name}</h3>
               {equippedWeapons.length ? <>
                 <label className="field">Arma equipada<select value={selectedCombatWeapon?.id ?? ""} onChange={e => setCombatWeaponId(e.target.value)}>{equippedWeapons.map(weapon => <option key={weapon.id} value={weapon.id}>{weapon.name} · {weapon.damage}</option>)}</select></label>
@@ -1101,7 +1108,7 @@ function App() {
                 <button className="primary-btn" onClick={performCombatAttack} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck || !selectedCombatTargetId}><Swords size={16}/> Atacar</button>
               </> : <p className="muted">Nenhuma arma equipada com dados de dano. Equipe uma arma no Inventário para atacar pelo motor.</p>}
             </section>}
-            {currentCombatant?.side === "hero" && combatSpells.length > 0 && <section className="combat-actions combat-spell-actions">
+            {currentCombatant?.side === "hero" && currentCombatant.currentHp > 0 && combatSpells.length > 0 && <section className="combat-actions combat-spell-actions">
               <h3>Conjuração em combate</h3>
               <label className="field">Magia<select value={selectedCombatSpell?.id ?? ""} onChange={e => { const next=SPELLS.find(spell=>spell.id===e.target.value); setCombatSpellId(e.target.value); if(next) setCombatSpellSlotLevel(String(Math.max(1,next.level))); }}>
                 {combatSpells.map(spell => <option key={spell.id} value={spell.id}>{spell.name} · {spell.level===0?"Truque":"Círculo "+spell.level} · {spell.castingTime}</option>)}
@@ -1116,6 +1123,18 @@ function App() {
                 <p className="combat-note">CD de magia: {8+proficiencyBonus(active.character.level)+abilityModifier(active.character.scores[spellcastingAbility(active.character.className) ?? "inteligencia"])} · Ataque mágico: +{proficiencyBonus(active.character.level)+abilityModifier(active.character.scores[spellcastingAbility(active.character.className) ?? "inteligencia"])}. {selectedSpellIsBonusAction?"Consome ação bônus.":"Consome ação principal."} Críticos dobram os dados de ataques mágicos; salvaguardas e cura são calculadas pelo motor.</p>
                 <button className="primary-btn" onClick={castCombatSpell} disabled={aiBusy || !!active.pendingCheck || (selectedSpellIsBonusAction ? !!encounter.bonusActionUsed : encounter.actionUsed) || (selectedCombatSpell.level>0 && !selectedSpellSlotOptions.length) || (selectedCombatSpell.combatEffect?.kind!=="healing" && !selectedCombatTargetId) || (selectedCombatSpell.combatEffect?.kind==="save" && (combatSaveBonus.trim()==="" || !Number.isInteger(Number(combatSaveBonus)) || Number(combatSaveBonus)<-10 || Number(combatSaveBonus)>30))}><Sparkles size={16}/> Conjurar magia</button>
               </>}
+            </section>}
+            {currentCombatant?.side === "hero" && currentCombatant.currentHp <= 0 && currentCombatant.dying && <section className="combat-actions death-save-panel">
+              <h3>À beira da morte</h3>
+              <p className="combat-note">Seu personagem está inconsciente com 0 PV. No início de cada turno, faça uma salvaguarda contra a morte: resultado 10 ou mais conta como sucesso; 9 ou menos conta como falha. Três sucessos estabilizam; três falhas causam a morte. Um 20 natural recupera 1 PV; um 1 natural conta como duas falhas.</p>
+              <div className="death-save-track"><span>Sucessos: {active.character.deathSaves?.successes ?? 0}/3</span><span>Falhas: {active.character.deathSaves?.failures ?? 0}/3</span></div>
+              <button className="primary-btn" onClick={performDeathSave} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck}><Dices size={16}/> Rolar salvaguarda contra a morte</button>
+              {encounter.actionUsed && <small className="combat-note">Salvaguarda deste turno concluída. Encerre o turno para avançar.</small>}
+            </section>}
+            {currentCombatant?.side === "hero" && currentCombatant.currentHp > 0 && availableHealingPotions.length > 0 && <section className="combat-actions">
+              <h3>Consumível de combate</h3>
+              <p className="combat-note">Poção de cura: recupera 2d4 + 2 PV e consome a ação principal.</p>
+              <button className="secondary-btn" onClick={useCombatHealingPotion} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck}><Heart size={16}/> Beber poção de cura (Ação)</button>
             </section>}
             {currentCombatant?.side === "enemy" && <section className="combat-actions"><h3>Turno de {currentCombatant.name}</h3><p className="combat-note">O ataque automático usa apenas os valores cadastrados para este inimigo.</p><button className="primary-btn" onClick={performEnemyAttack} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck || currentCombatant.attackBonus === undefined || !currentCombatant.damage}><Swords size={16}/> Resolver ataque inimigo</button></section>}
             <div className="combat-turn-actions"><button className="secondary-btn" onClick={advanceCombatTurn} disabled={aiBusy || !!active.pendingCheck}>Encerrar turno</button><button className="secondary-btn" onClick={resetCombat} disabled={aiBusy}>Encerrar encontro</button></div>
