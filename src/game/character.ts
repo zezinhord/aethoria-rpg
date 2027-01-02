@@ -70,6 +70,7 @@ export type Character = {
   hitDiceUsed?: number;
   asiBonuses?: AbilityScores;
   asiChoicesDue?: number;
+  deathSaves?: { successes: number; failures: number; stable: boolean; dead: boolean };
   baseScores: AbilityScores;
   bonusPrimary: AbilityKey;
   bonusSecondary: AbilityKey;
