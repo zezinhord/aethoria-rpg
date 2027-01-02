@@ -1,4 +1,5 @@
 import type { AbilityKey, Character } from "../character";
+import { formatCampaignMemory, readCampaignMemoryUpdates, type CampaignMemoryEntry, type CampaignMemoryUpdate } from "../campaign-memory";
 
 export type AIProvider = "openai" | "gemini" | "openrouter";
 
@@ -15,6 +16,7 @@ export type MasterConfig = {
 export type MasterReply = {
   narration: string;
   suggestedActions: string[];
+  memoryUpdates: CampaignMemoryUpdate[];
   check: {
     ability: AbilityKey;
     dc: number;
@@ -31,7 +33,7 @@ const PROVIDER_URLS: Record<Exclude<AIProvider, "gemini">, string> = {
   openrouter: "https://openrouter.ai/api/v1/chat/completions"
 };
 
-function systemPrompt(character: Character | null, campaignName: string, characterBackstory = "", playerObjective = ""): string {
+function systemPrompt(character: Character | null, campaignName: string, characterBackstory = "", playerObjective = "", campaignMemory: CampaignMemoryEntry[] = []): string {
   const identity = character
     ? `Protagonista: ${character.name}; espécie: ${character.species}; classe: ${character.className}; antecedente: ${character.background}; nível: ${character.level}. Atributos atuais: FOR ${character.scores.forca}, DES ${character.scores.destreza}, CON ${character.scores.constituicao}, INT ${character.scores.inteligencia}, SAB ${character.scores.sabedoria}, CAR ${character.scores.carisma}. Não invente outros valores de ficha.`
     : "O protagonista ainda não foi criado. Não presuma nome, espécie, classe ou atributos.";
@@ -41,6 +43,7 @@ ${characterBackstory.trim() || "Ainda não informada."}
 
 INTENÇÃO E OBJETIVOS DO JOGADOR:
 ${playerObjective.trim() || "Ainda não informados."}`;
+  const campaignMemoryContext = formatCampaignMemory(campaignMemory);
 
   return `Você é o Mestre de Jogo de Aethoria, um RPG solo em português brasileiro que combina fantasia épica, fantasia sombria e medievalismo realista. Conduza a campanha "${campaignName}" com coerência, imaginação, consequência e respeito às regras.
 
@@ -90,10 +93,21 @@ ${identity}
 
 HISTÓRIA E DIREÇÃO DA CAMPANHA DEFINIDAS PELO JOGADOR
 ${playerContext}
+
+MEMÓRIA ESTRUTURADA DA CAMPANHA (REGISTROS PERSISTENTES)
+${campaignMemoryContext}
+- Estes registros sobrevivem ao limite do histórico recente do chat. Use-os como referência de continuidade, mas respeite o campo "Conhecido por": não revele ao protagonista fatos que ele não descobriu.
+- Preserve identidade, objetivos, voz, relações e conhecimento dos NPCs. Distinga fatos confirmados, rumores, crenças e informações não verificadas. Não transforme rumor em fato sem evidência narrativa.
 - Trate a história e os objetivos acima como contexto canônico informado pelo jogador, sem acrescentar detalhes biográficos como se fossem fatos confirmados.
 - Use essas informações para dar continuidade à motivação do personagem, construir oportunidades, relações, conflitos e cenas coerentes. Mantenha a continuidade nas respostas futuras.
 - O objetivo do jogador é uma direção, não um resultado garantido. O mundo mantém autonomia e pode apresentar custos, obstáculos, alternativas e consequências plausíveis.
 - Nunca force o personagem a aceitar uma missão ou seguir um destino que o jogador não escolheu. O jogador pode mudar de objetivo durante a campanha.
+
+ATUALIZAÇÃO DA MEMÓRIA
+- No campo memoryUpdates, proponha até oito registros duradouros estabelecidos nesta interação ou que precisem ser atualizados por causa dela. Priorize NPCs relevantes (identidade, objetivos conhecidos, relações e mudanças), locais importantes, facções, missões, eventos ocorridos, promessas, pistas e consequências.
+- Registre apenas fatos sustentados pelo que o jogador informou, pelo histórico ou pelo que foi efetivamente narrado. Não converta hipótese sua em fato confirmado. Para rumores, crenças ou suspeitas, use certainty apropriado.
+- knownBy deve indicar quem sabe a informação: use "protagonista", "NPC: Nome", "mundo" ou "desconhecido"; combine quando necessário com ponto e vírgula. Informação secreta de um NPC não deve ser marcada como conhecida pelo protagonista.
+- action deve ser "upsert" para adicionar/atualizar ou "resolve" quando uma missão, promessa ou pendência estiver realmente encerrada. Para resolve, inclua resumo do desfecho. Não registre planos como eventos concluídos.
 
 PROGRESSÃO E MAGIA
 - O nível, experiência, pontos de vida, espaços de magia, magias conhecidas e inventário são controlados pelo aplicativo. Nunca conceda XP, suba nível, recupere PV, gaste espaços ou adicione magias por conta própria.
@@ -106,6 +120,7 @@ Responda exclusivamente com um único objeto JSON válido, sem markdown, cercas 
 {
   "narration": "Texto narrativo da resposta, em português brasileiro.",
   "suggestedActions": ["Ação opcional 1", "Ação opcional 2"],
+  "memoryUpdates": [{"action":"upsert","category":"npc","name":"Nome","summary":"Informação duradoura estabelecida","certainty":"confirmed","knownBy":"protagonista"}],
   "check": null
 }
 Quando houver teste necessário, check deve ser um objeto:
@@ -166,7 +181,8 @@ function parseMasterReply(raw: string): MasterReply {
     };
   }
 
-  return { narration: value.narration.trim(), suggestedActions: suggestions, check };
+  const memoryUpdates = readCampaignMemoryUpdates(value.memoryUpdates);
+  return { narration: value.narration.trim(), suggestedActions: suggestions, memoryUpdates, check };
 }
 
 async function readError(response: Response): Promise<string> {
@@ -268,12 +284,13 @@ export async function askAethoriaMaster(input: {
   campaignName: string;
   characterBackstory?: string;
   playerObjective?: string;
+  campaignMemory?: CampaignMemoryEntry[];
   messages: MasterChatMessage[];
 }): Promise<MasterReply> {
   if (!input.apiKey.trim()) throw new Error("Informe uma chave de API nas configurações.");
   if (!input.config.model.trim()) throw new Error("Informe o identificador do modelo nas configurações.");
   if (!input.messages.length) throw new Error("Não há mensagem para enviar ao Mestre.");
-  const system = systemPrompt(input.character, input.campaignName, input.characterBackstory ?? "", input.playerObjective ?? "");
+  const system = systemPrompt(input.character, input.campaignName, input.characterBackstory ?? "", input.playerObjective ?? "", input.campaignMemory ?? []);
   const raw = input.config.provider === "gemini"
     ? await requestGemini(input.config, input.apiKey.trim(), input.messages, system)
     : await requestOpenAICompatible(input.config.provider, input.config, input.apiKey.trim(), input.messages, system);
