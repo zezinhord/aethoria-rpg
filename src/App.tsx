@@ -642,7 +642,7 @@ function App() {
     void narrateCombatOutcome("O encontro começou. A ordem de iniciativa é: " + combatants.map(item => item.name + " (" + item.initiative + ")").join(", ") + ".");
   }
 
-  async async function narrateCombatOutcome(outcome: string) {
+  async function narrateCombatOutcome(outcome: string) {
     if (!active || !aiVerified || !aiApiKey.trim()) { setAiError("O resultado foi salvo. Reconecte a API para o Mestre narrar as consequências."); return; }
     setAiBusy(true); setAiError("");
     try {
