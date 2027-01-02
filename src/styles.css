@@ -263,3 +263,32 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+
+/* Ferramentas de backup na navegação lateral */
+.backup-side-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  margin-top: 7px;
+  padding: 9px 11px;
+  border: 1px solid var(--border, rgba(255,255,255,.12));
+  border-radius: 9px;
+  background: rgba(255,255,255,.025);
+  color: var(--text, #e9e2d7);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.backup-side-btn:hover:not(:disabled) {
+  background: rgba(255,255,255,.07);
+  border-color: var(--gold, #b99a62);
+}
+.backup-side-btn:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+.backup-file-input { display: none; }
