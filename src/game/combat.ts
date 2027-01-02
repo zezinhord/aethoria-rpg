@@ -19,6 +19,7 @@ export type CombatEncounter = {
   round: number;
   turnIndex: number;
   actionUsed: boolean;
+  bonusActionUsed?: boolean;
   combatants: Combatant[];
 };
 
@@ -96,11 +97,39 @@ export function rollDamage(expression: string, critical = false, extraModifier =
   return { expression, dice, diceTotal, flatBonus, extraModifier, total };
 }
 
+export type SavingThrowResult = {
+  d20: number;
+  bonus: number;
+  total: number;
+  dc: number;
+  success: boolean;
+};
+
+export function resolveSavingThrow(d20: number, bonus: number, dc: number): SavingThrowResult {
+  if (!Number.isInteger(d20) || d20 < 1 || d20 > 20 || !Number.isInteger(bonus) || !Number.isInteger(dc)) {
+    throw new Error("Dados inválidos para a salvaguarda.");
+  }
+  return { d20, bonus, total: d20 + bonus, dc, success: d20 + bonus >= dc };
+}
+
+export function scaleDamageExpression(expression: string, additionalDice: number, additionalFlat = 0): string {
+  const match = expression.match(/^(\\d+)\\s*d\\s*(\\d+)(?:\\s*([+-])\\s*(\\d+))?$/i);
+  if (!match) throw new Error("Expressão de dano inválida para escalonamento.");
+  const count = Number(match[1]) + additionalDice;
+  const sides = Number(match[2]);
+  const originalFlat = Number(match[4] ?? 0) * (match[3] === "-" ? -1 : 1);
+  if (!Number.isInteger(count) || count < 1 || count > 40 || !Number.isInteger(sides) || sides < 2 || sides > 100) {
+    throw new Error("Escalonamento de dano fora dos limites permitidos.");
+  }
+  const flat = originalFlat + additionalFlat;
+  return `${count}d${sides}${flat > 0 ? "+" + flat : flat < 0 ? String(flat) : ""}`;
+}
+
 export function nextLivingTurn(encounter: CombatEncounter): CombatEncounter {
   const living = encounter.combatants.filter(combatant => combatant.currentHp > 0);
   const enemies = living.filter(combatant => combatant.side === "enemy");
   if (!enemies.length || !living.some(combatant => combatant.side === "hero")) {
-    return { ...encounter, active: false, actionUsed: false };
+    return { ...encounter, active: false, actionUsed: false, bonusActionUsed: false };
   }
   const ordered = encounter.combatants;
   if (!ordered.length) return { ...encounter, active: false, actionUsed: false };
@@ -113,7 +142,7 @@ export function nextLivingTurn(encounter: CombatEncounter): CombatEncounter {
       round += 1;
     }
     if (ordered[index].currentHp > 0) {
-      return { ...encounter, turnIndex: index, round, actionUsed: false };
+      return { ...encounter, turnIndex: index, round, actionUsed: false, bonusActionUsed: false };
     }
   }
   return { ...encounter, active: false, actionUsed: false };
