@@ -189,7 +189,7 @@
 .opening-field{display:flex;flex-direction:column;gap:7px;margin:16px 0}
 .opening-field>span{font:600 13px Cinzel,serif;color:#eee2cd}
 .opening-field small{font-size:10px;line-height:1.6;color:var(--muted)}
-.opening-textarea{width:100%;resize:vertical;min-height:100px;background:#11100f;border:1px solid #514536;border-radius:7px;padding:12px;color:#eee5d8;font:12px/1.7 inherit;outline:none}
+.opening-textarea{width:100%;resize:vertical;min-height:100px;background:#11100f;border:1px solid #514536;border-radius:7px;padding:12px;color:#eee5d8;font-family:inherit;font-size:12px;line-height:1.7;outline:none}
 .opening-textarea:focus{border-color:var(--gold)}
 .opening-textarea::placeholder{color:#81796e}
 .opening-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:20px}
