@@ -13,7 +13,7 @@ import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from 
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
 import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
 import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
-import { rollDie, rollInitiative, resolveAttack, rollDamage, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
+import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage, scaleDamageExpression, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
@@ -129,6 +129,9 @@ function App() {
   const [combatEnemyDamage, setCombatEnemyDamage] = useState("");
   const [combatTargetId, setCombatTargetId] = useState("");
   const [combatWeaponId, setCombatWeaponId] = useState("");
+  const [combatSpellId, setCombatSpellId] = useState("");
+  const [combatSaveBonus, setCombatSaveBonus] = useState("");
+  const [combatSpellSlotLevel, setCombatSpellSlotLevel] = useState("1");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -159,6 +162,11 @@ function App() {
   const selectedCombatTargetId = livingCombatEnemies.some(combatant => combatant.id === combatTargetId) ? combatTargetId : (livingCombatEnemies[0]?.id ?? "");
   const equippedWeapons = inventoryItems.filter(item => item.category === "Arma" && item.equipped && !!item.damage && item.quantity > 0);
   const selectedCombatWeapon = equippedWeapons.find(item => item.id === combatWeaponId) ?? equippedWeapons[0] ?? null;
+  const combatSpells = (active?.spellbook ?? []).map(id => SPELLS.find(spell => spell.id === id)).filter((spell): spell is NonNullable<typeof spell> => !!spell?.combatEffect && spell.castingTime !== "Reação");
+  const selectedCombatSpell = combatSpells.find(spell => spell.id === combatSpellId) ?? combatSpells[0] ?? null;
+  const selectedSpellIsBonusAction = !!selectedCombatSpell?.castingTime.toLocaleLowerCase().includes("bônus");
+  const selectedSpellSlotOptions = selectedCombatSpell && selectedCombatSpell.level > 0 && active?.character ? Array.from({length: Math.max(0,9-selectedCombatSpell.level+1)},(_,i)=>selectedCombatSpell.level+i).filter(level => spellSlots(active.character!.className,active.character!.level,level) > (active.spellSlotsUsed?.[String(level)] ?? 0)) : [];
+  const selectedCombatSpellSlot = selectedSpellSlotOptions.includes(Number(combatSpellSlotLevel)) ? Number(combatSpellSlotLevel) : (selectedSpellSlotOptions[0] ?? selectedCombatSpell?.level ?? 0);
 
   function createCampaign() {
     const id = crypto.randomUUID();
@@ -700,6 +708,107 @@ function App() {
     const log = "ATAQUE INIMIGO: " + enemy.name + " ataca " + hero.name + ". d20 " + d20 + " + bônus " + signed(enemy.attackBonus) + " = " + attack.total + " contra CA " + hero.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV do personagem: " + heroHp + "/" + hero.maxHp + "." : "") + (heroHp <= 0 ? " O personagem chegou a 0 PV." : "");
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, character: c.character ? { ...c.character, currentHp: heroHp } : c.character, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
     setAiError(""); void narrateCombatOutcome(log);
+  }
+
+  function castCombatSpell() {
+    if (!active?.character || !encounter?.active || currentCombatant?.side !== "hero" || aiBusy || active.pendingCheck) return;
+    const spell = selectedCombatSpell;
+    const effect = spell?.combatEffect;
+    if (!spell || !effect) return;
+    const bonusAction = spell.castingTime.toLocaleLowerCase().includes("bônus");
+    if (bonusAction ? encounter.bonusActionUsed : encounter.actionUsed) {
+      setAiError(bonusAction ? "Ação bônus já utilizada neste turno." : "A ação principal já foi utilizada neste turno.");
+      return;
+    }
+    const casterAbility = spellcastingAbility(active.character.className);
+    if (!casterAbility) { setAiError("Esta classe não possui atributo de conjuração configurado."); return; }
+    const casterModifier = abilityModifier(active.character.scores[casterAbility]);
+    const attackBonus = proficiencyBonus(active.character.level) + casterModifier;
+    const spellDC = 8 + attackBonus;
+    const slotLevel = spell.level > 0 ? selectedCombatSpellSlot : 0;
+    if (spell.level > 0) {
+      const available = spellSlots(active.character.className,active.character.level,slotLevel);
+      const used = active.spellSlotsUsed?.[String(slotLevel)] ?? 0;
+      if (slotLevel < spell.level || available <= used) { setAiError("Não há espaço disponível para conjurar esta magia nesse círculo."); return; }
+    }
+    const target = effect.kind === "healing"
+      ? encounter.combatants.find(item => item.side === "hero" && item.currentHp > 0)
+      : encounter.combatants.find(item => item.id === selectedCombatTargetId && item.side === "enemy" && item.currentHp > 0);
+    if (!target) { setAiError(effect.kind === "healing" ? "O personagem não pode receber cura neste momento." : "Selecione um inimigo vivo como alvo."); return; }
+    let expression = effect.kind === "healing" ? effect.healing : effect.damage;
+    if (effect.cantripScaling) {
+      const multiplier = active.character.level >= 17 ? 4 : active.character.level >= 11 ? 3 : active.character.level >= 5 ? 2 : 1;
+      const baseDice = Number(expression.match(/^(\d+)d/i)?.[1] ?? 1);
+      expression = scaleDamageExpression(expression,baseDice*(multiplier-1));
+    } else if (spell.level > 0 && "upcastDicePerSlot" in effect && effect.upcastDicePerSlot) {
+      const extraLevels = Math.max(0,slotLevel-spell.level);
+      const extraFlat = effect.kind === "automatic" ? extraLevels*(effect.upcastFlatPerSlot ?? 0) : 0;
+      expression = scaleDamageExpression(expression,extraLevels*effect.upcastDicePerSlot,extraFlat);
+    }
+    let combatants = [...encounter.combatants];
+    let log = "";
+    if (effect.kind === "attack") {
+      const d20 = rollDie(20);
+      const attack = resolveAttack(d20,attackBonus,target.ac);
+      let damageText = "ERRO.";
+      if (attack.hit) {
+        const damage = rollDamage(expression,attack.critical);
+        const hp = Math.max(0,target.currentHp-damage.total);
+        combatants = combatants.map(item => item.id===target.id ? {...item,currentHp:hp} : item);
+        damageText = (attack.critical ? "ACERTO CRÍTICO." : "ACERTO.")+" Dano "+effect.damageType+": "+damage.dice.join(" + ")+" = "+damage.total+". PV do alvo: "+hp+"/"+target.maxHp+".";
+      }
+      log = "MAGIA DE ATAQUE: "+active.character.name+" conjura "+spell.name+" contra "+target.name+". d20 "+d20+" + ataque mágico "+signed(attackBonus)+" = "+attack.total+" contra CA "+target.ac+". "+(attack.naturalOne?"FALHA NATURAL (1).":damageText);
+    } else if (effect.kind === "save") {
+      const saveBonus = Number(combatSaveBonus);
+      if (!Number.isInteger(saveBonus) || combatSaveBonus.trim()==="" || saveBonus < -10 || saveBonus > 30) {
+        setAiError("Informe o modificador de salvaguarda do alvo para "+abilityLabel(effect.saveAbility)+ " (entre -10 e +30). Nenhum valor será presumido.");
+        return;
+      }
+      const saveDie = rollDie(20);
+      const save = resolveSavingThrow(saveDie,saveBonus,spellDC);
+      let damageValue = 0;
+      let damageText = "Nenhum dano.";
+      if (!save.success || effect.saveEffect === "half") {
+        const rolled = rollDamage(expression);
+        damageValue = save.success ? Math.floor(rolled.total/2) : rolled.total;
+        damageText = "Dano "+effect.damageType+": "+rolled.dice.join(" + ")+" = "+rolled.total+(save.success ? "; metade pela salvaguarda: "+damageValue : "")+".";
+        const hp = Math.max(0,target.currentHp-damageValue);
+        combatants = combatants.map(item=>item.id===target.id?{...item,currentHp:hp}:item);
+        damageText += " PV restantes: "+hp+"/"+target.maxHp+".";
+      }
+      log = "MAGIA COM SALVAGUARDA: "+active.character.name+" conjura "+spell.name+" contra "+target.name+". Salvaguarda de "+abilityLabel(effect.saveAbility)+": d20 "+saveDie+" + "+signed(saveBonus)+" = "+save.total+" contra CD "+spellDC+". "+(save.success?"SUCESSO. ":"FALHA. ")+damageText;
+    } else if (effect.kind === "automatic") {
+      const damage = rollDamage(expression);
+      const hp = Math.max(0,target.currentHp-damage.total);
+      combatants = combatants.map(item=>item.id===target.id?{...item,currentHp:hp}:item);
+      log = "MAGIA DE ACERTO AUTOMÁTICO: "+active.character.name+" conjura "+spell.name+" contra "+target.name+". Dano "+effect.damageType+": "+damage.dice.join(" + ")+" = "+damage.total+". PV restantes: "+hp+"/"+target.maxHp+".";
+    } else {
+      const healing = rollDamage(expression,false,casterModifier);
+      const oldHp = target.currentHp;
+      const newHp = Math.min(target.maxHp,oldHp+healing.total);
+      const actual = newHp-oldHp;
+      combatants = combatants.map(item=>item.id===target.id?{...item,currentHp:newHp}:item);
+      log = "MAGIA DE CURA: "+active.character.name+" conjura "+spell.name+". Cura: "+healing.dice.join(" + ")+" + modificador de conjuração "+signed(casterModifier)+" = "+healing.total+". Recuperação efetiva: "+actual+" PV; atuais "+newHp+"/"+target.maxHp+".";
+    }
+    const enemiesDefeated = combatants.filter(item=>item.side==="enemy").every(item=>item.currentHp<=0);
+    const heroHp = combatants.find(item=>item.side==="hero")?.currentHp ?? 0;
+    const updated: CombatEncounter = {
+      ...encounter,
+      combatants,
+      actionUsed: encounter.actionUsed || !bonusAction,
+      bonusActionUsed: (encounter.bonusActionUsed ?? false) || bonusAction,
+      active: heroHp > 0 && !enemiesDefeated
+    };
+    const spellSlotsUsed = spell.level > 0 ? {...(active.spellSlotsUsed ?? {}),[String(slotLevel)]:(active.spellSlotsUsed?.[String(slotLevel)] ?? 0)+1} : active.spellSlotsUsed;
+    setCampaigns(current=>current.map(c=>c.id===active.id?{
+      ...c,combat:updated,spellSlotsUsed,
+      character:c.character?{...c.character,currentHp:heroHp}:c.character,
+      updatedAt:new Date().toISOString(),
+      messages:[...c.messages,{role:"roll",text:log+(enemiesDefeated?" Todos os inimigos foram derrotados.":"")}]
+    }:c));
+    setAiError("");
+    setAiNotice("Magia resolvida pelo motor. "+spell.name+" foi registrada.");
+    void narrateCombatOutcome(log);
   }
 
   function advanceCombatTurn() {
