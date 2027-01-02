@@ -105,6 +105,8 @@ ${campaignMemoryContext}
 
 ATUALIZAÇÃO DA MEMÓRIA
 - No campo memoryUpdates, proponha até oito registros duradouros estabelecidos nesta interação ou que precisem ser atualizados por causa dela. Priorize NPCs relevantes (identidade, objetivos conhecidos, relações e mudanças), locais importantes, facções, missões, eventos ocorridos, promessas, pistas e consequências.
+- Para category "npc", use opcionalmente npcDetails: uma lista de detalhes estruturados com aspect, value, certainty e knownBy. Aspectos permitidos: appearance (aparência), personality (personalidade), voice (voz/forma de falar), motivation (motivação), goal (objetivo), affiliation (afiliação), relationship (relação com outros), knowledge (o que sabe), status (situação atual) e lastSeen (último paradeiro/contato).
+- Cada detalhe deve ter seu próprio certainty e knownBy. Registre somente características efetivamente apresentadas ou inferidas com base clara na narrativa; não invente passado, segredos ou objetivos privados. Segredo conhecido apenas pelo NPC deve ter knownBy "NPC: Nome", nunca "protagonista". Atualize somente os aspectos que mudaram ou foram descobertos; detalhes antigos não mencionados devem permanecer.
 - Registre apenas fatos sustentados pelo que o jogador informou, pelo histórico ou pelo que foi efetivamente narrado. Não converta hipótese sua em fato confirmado. Para rumores, crenças ou suspeitas, use certainty apropriado.
 - knownBy deve indicar quem sabe a informação: use "protagonista", "NPC: Nome", "mundo" ou "desconhecido"; combine quando necessário com ponto e vírgula. Informação secreta de um NPC não deve ser marcada como conhecida pelo protagonista.
 - action deve ser "upsert" para adicionar/atualizar ou "resolve" quando uma missão, promessa ou pendência estiver realmente encerrada. Para resolve, inclua resumo do desfecho. Não registre planos como eventos concluídos.
@@ -120,7 +122,7 @@ Responda exclusivamente com um único objeto JSON válido, sem markdown, cercas 
 {
   "narration": "Texto narrativo da resposta, em português brasileiro.",
   "suggestedActions": ["Ação opcional 1", "Ação opcional 2"],
-  "memoryUpdates": [{"action":"upsert","category":"npc","name":"Nome","summary":"Informação duradoura estabelecida","certainty":"confirmed","knownBy":"protagonista"}],
+  "memoryUpdates": [{"action":"upsert","category":"npc","name":"Nome","summary":"Informação duradoura estabelecida","certainty":"confirmed","knownBy":"protagonista","npcDetails":[{"aspect":"personality","value":"Reservado e cauteloso","certainty":"confirmed","knownBy":"protagonista"},{"aspect":"goal","value":"Procura uma pessoa desaparecida","certainty":"rumor","knownBy":"protagonista"}]}],
   "check": null
 }
 Quando houver teste necessário, check deve ser um objeto:
