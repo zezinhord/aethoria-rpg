@@ -40,6 +40,17 @@ const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
 ];
 const abilityLabel = (key: AbilityKey) => ABILITIES.find(item => item.key === key)?.label ?? key;
 const signed = (value: number) => value >= 0 ? `+${value}` : String(value);
+const WEAPON_PROFICIENCY: Record<string, string[]> = {
+  "Espada longa": ["Bárbaro", "Bardo", "Guerreiro", "Paladino", "Patrulheiro", "Ladino"],
+  "Espada curta": ["Bárbaro", "Bardo", "Guerreiro", "Monge", "Paladino", "Patrulheiro", "Ladino"],
+  "Adaga": ["Bárbaro", "Bardo", "Clérigo", "Druida", "Guerreiro", "Monge", "Paladino", "Patrulheiro", "Ladino", "Feiticeiro", "Bruxo", "Mago"],
+  "Arco longo": ["Bárbaro", "Guerreiro", "Paladino", "Patrulheiro"],
+  "Machado de batalha": ["Bárbaro", "Guerreiro", "Paladino", "Patrulheiro"],
+  "Maça": ["Bárbaro", "Bardo", "Clérigo", "Druida", "Guerreiro", "Monge", "Paladino", "Patrulheiro", "Ladino", "Bruxo"]
+};
+function isWeaponProficient(className: string, weaponName: string): boolean {
+  return WEAPON_PROFICIENCY[weaponName]?.includes(className) ?? false;
+}
 const DEFAULT_MODELS: Record<AIProvider, string> = {
   openai: "gpt-6.2-sol",
   gemini: "gemini-3.8-flash",
@@ -621,11 +632,11 @@ function App() {
     const heroMaxHp = character.maxHp ?? initialHitPoints(character);
     const dexMod = abilityModifier(character.scores.destreza);
     const heroInit = rollInitiative(dexMod);
-    const hero: Combatant = { id: "hero-" + character.id, name: character.name, side: "hero", currentHp: heroHp, maxHp: heroMaxHp, ac: effectiveArmorClass, initiative: heroInit.total, initiativeModifier: dexMod };
-    const rolledEnemies = enemies.map(enemy => ({ ...enemy, currentHp: enemy.maxHp, initiative: rollInitiative(enemy.initiativeModifier).total }));
+    const hero: Combatant = { id: "hero-" + character.id, name: character.name, side: "hero", currentHp: heroHp, maxHp: heroMaxHp, ac: effectiveArmorClass, initiative: heroInit.total, initiativeModifier: dexMod, initiativeDie: heroInit.die };
+    const rolledEnemies = enemies.map(enemy => { const roll = rollInitiative(enemy.initiativeModifier); return { ...enemy, currentHp: enemy.maxHp, initiative: roll.total, initiativeDie: roll.die }; });
     const combatants = [hero, ...rolledEnemies].sort((a,b) => b.initiative-a.initiative || b.initiativeModifier-a.initiativeModifier);
     const next: CombatEncounter = { active: true, round: 1, turnIndex: 0, actionUsed: false, combatants };
-    const log = "INICIATIVA: " + combatants.map(item => item.name + " " + item.initiative + " (modificador " + signed(item.initiativeModifier) + ")").join("; ") + ".";
+    const log = "INICIATIVA: " + combatants.map(item => item.name + " d20 " + (item.initiativeDie ?? "—") + " + modificador " + signed(item.initiativeModifier) + " = " + item.initiative).join("; ") + ".";
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: next, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
     setCombatTargetId(rolledEnemies[0]?.id ?? ""); setCombatWeaponId(equippedWeapons[0]?.id ?? ""); setPanel("combat"); setAiError("");
     void narrateCombatOutcome("O encontro começou. A ordem de iniciativa é: " + combatants.map(item => item.name + " (" + item.initiative + ")").join(", ") + ".");
@@ -654,7 +665,9 @@ function App() {
     const strMod = abilityModifier(active.character.scores.forca), dexMod = abilityModifier(active.character.scores.destreza);
     const ability: AbilityKey = weapon.weaponAbility?.includes("Destreza") ? (weapon.weaponAbility.includes("ou") ? (dexMod > strMod ? "destreza" : "forca") : "destreza") : "forca";
     const abilityMod = abilityModifier(active.character.scores[ability]);
-    const bonus = proficiencyBonus(active.character.level) + abilityMod;
+    const proficient = isWeaponProficient(active.character.className, weapon.name);
+    const proficiency = proficient ? proficiencyBonus(active.character.level) : 0;
+    const bonus = proficiency + abilityMod;
     const d20 = rollDie(20), attack = resolveAttack(d20, bonus, target.ac);
     let remainingHp = target.currentHp, damageText = "";
     if (attack.hit) {
@@ -665,7 +678,7 @@ function App() {
     const combatants = encounter.combatants.map(item => item.id === target.id ? { ...item, currentHp: remainingHp } : item);
     const defeated = combatants.filter(item => item.side === "enemy").every(item => item.currentHp <= 0);
     const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: !defeated && (combatants.find(item => item.side === "hero")?.currentHp ?? 0) > 0 };
-    const log = "ATAQUE DO PERSONAGEM: " + active.character.name + " usa " + weapon.name + " contra " + target.name + ". d20 " + d20 + " + bônus " + signed(bonus) + " = " + attack.total + " contra CA " + target.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV restantes do alvo: " + remainingHp + "/" + target.maxHp + "." : "") + (defeated ? " Todos os inimigos foram derrotados." : "");
+    const log = "ATAQUE DO PERSONAGEM: " + active.character.name + " usa " + weapon.name + " contra " + target.name + ". d20 " + d20 + " + bônus "+ signed(bonus) + " (proficiência " + (proficient ? "aplicada" : "não aplicada") + ") = " + attack.total + " contra CA  + target.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV restantes do alvo: " + remainingHp + "/" + target.maxHp + "." : "") + (defeated ? " Todos os inimigos foram derrotados." : "");
     setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
     setAiError(""); void narrateCombatOutcome(log);
   }
@@ -877,7 +890,7 @@ function App() {
               {equippedWeapons.length ? <>
                 <label className="field">Arma equipada<select value={selectedCombatWeapon?.id ?? ""} onChange={e => setCombatWeaponId(e.target.value)}>{equippedWeapons.map(weapon => <option key={weapon.id} value={weapon.id}>{weapon.name} · {weapon.damage}</option>)}</select></label>
                 <label className="field">Alvo<select value={selectedCombatTargetId} onChange={e => setCombatTargetId(e.target.value)}>{livingCombatEnemies.map(enemy => <option key={enemy.id} value={enemy.id}>{enemy.name} · CA {enemy.ac} · {enemy.currentHp} PV</option>)}</select></label>
-                {selectedCombatWeapon && <p className="combat-note">Ataque: d20 + proficiência (+{proficiencyBonus(active.character.level)}) + modificador de {selectedCombatWeapon.weaponAbility?.includes("Destreza") ? "Destreza ou Força" : "Força"}. No crítico, os dados da arma são dobrados.</p>}
+                {selectedCombatWeapon && <p className="combat-note">Ataque: d20 + {isWeaponProficient(active.character.className, selectedCombatWeapon.name) ? "proficiência (+" + proficiencyBonus(active.character.level) + ")" : "0 (sem proficiência cadastrada para esta arma e classe)"} + modificador de {selectedCombatWeapon.weaponAbility?.includes("Destreza") ? "Destreza ou Força" : "Força"}. No crítico, os dados da arma são dobrados.</p>}
                 <button className="primary-btn" onClick={performCombatAttack} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck || !selectedCombatTargetId}><Swords size={16}/> Atacar</button>
               </> : <p className="muted">Nenhuma arma equipada com dados de dano. Equipe uma arma no Inventário para atacar pelo motor.</p>}
             </section>}
