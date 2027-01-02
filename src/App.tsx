@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil, Dices } from "lucide-react";
+import { BookOpen, Backpack, Map, MessageCircle, Plus, Send, Settings, Shield, Sparkles, UserRound, X, Minus, Heart, Save, RotateCcw, Pencil, Dices, Swords } from "lucide-react";
 import {
   ABILITIES, BACKGROUNDS, CLASSES, DEFAULT_SCORES, SPECIES,
   abilityModifier, abilityCost, pointsSpent, applyOriginBonuses,
@@ -13,11 +13,12 @@ import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from 
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
 import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
 import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
+import { rollDie, rollInitiative, resolveAttack, rollDamage, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
-type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null };
-type Panel = "journey" | "character" | "inventory" | "spells" | "world" | "settings";
+type Campaign = { id: string; name: string; updatedAt: string; messages: { role: "master" | "player" | "roll"; text: string; imageId?: string }[]; character?: Character | null; inventory?: InventoryItem[]; currency?: Currency; spellbook?: string[]; spellSlotsUsed?: Record<string, number>; portraitId?: string; setupComplete?: boolean; pendingCheck?: { ability: AbilityKey; dc: number; reason: string } | null; combat?: CombatEncounter | null };
+type Panel = "journey" | "character" | "inventory" | "combat" | "spells" | "world" | "settings";
 
 const ITEM_CATALOG: Omit<InventoryItem, "id">[] = [
   {name:"Espada longa",category:"Arma",quantity:1,weight:1.5,description:"Arma marcial corpo a corpo.",equipped:false,damage:"1d8 cortante (1d10 versátil)",weaponAbility:"Força",properties:"Versátil"},
@@ -109,6 +110,14 @@ function App() {
   const [asiSecond, setAsiSecond] = useState<AbilityKey>("destreza");
   const [spellTarget, setSpellTarget] = useState("");
   const [imageBusyIndex, setImageBusyIndex] = useState<number | null>(null);
+  const [combatEnemyName, setCombatEnemyName] = useState("");
+  const [combatEnemyAC, setCombatEnemyAC] = useState("12");
+  const [combatEnemyHP, setCombatEnemyHP] = useState("10");
+  const [combatEnemyInitiative, setCombatEnemyInitiative] = useState("0");
+  const [combatEnemyAttackBonus, setCombatEnemyAttackBonus] = useState("");
+  const [combatEnemyDamage, setCombatEnemyDamage] = useState("");
+  const [combatTargetId, setCombatTargetId] = useState("");
+  const [combatWeaponId, setCombatWeaponId] = useState("");
 
   useEffect(() => { localStorage.setItem("aethoria-campaigns", JSON.stringify(campaigns)); }, [campaigns]);
   useEffect(() => { if (activeId) localStorage.setItem("aethoria-active", activeId); else localStorage.removeItem("aethoria-active"); }, [activeId]);
@@ -133,6 +142,12 @@ function App() {
   const dexterityModifier = active?.character ? abilityModifier(active.character.scores.destreza) : 0;
   const armorDexterity = equippedArmor ? (equippedArmor.dexCap === 0 ? 0 : Math.min(dexterityModifier, equippedArmor.dexCap ?? 99)) : dexterityModifier;
   const effectiveArmorClass = active?.character ? (equippedArmor ? equippedArmor.armorBase! + armorDexterity : 10 + dexterityModifier) + equippedAcBonus : 0;
+  const encounter = active?.combat ?? null;
+  const currentCombatant = encounter?.active ? encounter.combatants[encounter.turnIndex] ?? null : null;
+  const livingCombatEnemies = encounter?.combatants.filter(combatant => combatant.side === "enemy" && combatant.currentHp > 0) ?? [];
+  const selectedCombatTargetId = livingCombatEnemies.some(combatant => combatant.id === combatTargetId) ? combatTargetId : (livingCombatEnemies[0]?.id ?? "");
+  const equippedWeapons = inventoryItems.filter(item => item.category === "Arma" && item.equipped && !!item.damage && item.quantity > 0);
+  const selectedCombatWeapon = equippedWeapons.find(item => item.id === combatWeaponId) ?? equippedWeapons[0] ?? null;
 
   function createCampaign() {
     const id = crypto.randomUUID();
@@ -571,10 +586,127 @@ function App() {
     }
   }
 
+
+  function addCombatEnemy() {
+    if (!active || encounter?.active || encounter?.combatants.some(item => item.side === "hero")) return;
+    const name = combatEnemyName.trim();
+    const ac = Number(combatEnemyAC), hp = Number(combatEnemyHP), initiativeModifier = Number(combatEnemyInitiative);
+    const attackBonus = combatEnemyAttackBonus.trim() === "" ? undefined : Number(combatEnemyAttackBonus);
+    const damage = combatEnemyDamage.trim() || undefined;
+    if (!name || !Number.isInteger(ac) || ac < 1 || ac > 40 || !Number.isInteger(hp) || hp < 1 || hp > 10000 || !Number.isInteger(initiativeModifier) || initiativeModifier < -10 || initiativeModifier > 20) {
+      setAiError("Informe nome, CA entre 1 e 40, PV entre 1 e 10.000 e modificador de iniciativa entre -10 e +20."); return;
+    }
+    if (attackBonus !== undefined && (!Number.isInteger(attackBonus) || attackBonus < -10 || attackBonus > 30)) { setAiError("O bônus de ataque deve estar entre -10 e +30."); return; }
+    if ((attackBonus === undefined) !== (damage === undefined)) { setAiError("Para habilitar o ataque inimigo, informe bônus e dano juntos (ex.: 1d6+2)."); return; }
+    const enemy: Combatant = { id: crypto.randomUUID(), name, side: "enemy", currentHp: hp, maxHp: hp, ac, initiative: 0, initiativeModifier, ...(attackBonus !== undefined ? { attackBonus } : {}), ...(damage ? { damage } : {}) };
+    const previous = active.combat?.combatants.filter(item => item.side === "enemy") ?? [];
+    const next: CombatEncounter = { active: false, round: 1, turnIndex: 0, actionUsed: false, combatants: [...previous, enemy] };
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: next, updatedAt: new Date().toISOString() } : c));
+    setCombatEnemyName(""); setCombatEnemyAC("12"); setCombatEnemyHP("10"); setCombatEnemyInitiative("0"); setCombatEnemyAttackBonus(""); setCombatEnemyDamage(""); setAiError("");
+  }
+
+  function removeCombatEnemy(id: string) {
+    if (!active || encounter?.active) return;
+    const remaining = (active.combat?.combatants ?? []).filter(item => item.id !== id && item.side === "enemy");
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: remaining.length ? { active: false, round: 1, turnIndex: 0, actionUsed: false, combatants: remaining } : null, updatedAt: new Date().toISOString() } : c));
+  }
+
+  function startCombat() {
+    if (!active?.character || encounter?.active || encounter?.combatants.some(item => item.side === "hero")) return;
+    const enemies = (active.combat?.combatants ?? []).filter(item => item.side === "enemy" && item.currentHp > 0);
+    if (!enemies.length) { setAiError("Adicione ao menos um inimigo antes de iniciar."); return; }
+    const character = active.character;
+    const heroHp = character.currentHp ?? character.maxHp ?? initialHitPoints(character);
+    if (heroHp <= 0) { setAiError("Um personagem com 0 PV não pode iniciar um encontro."); return; }
+    const heroMaxHp = character.maxHp ?? initialHitPoints(character);
+    const dexMod = abilityModifier(character.scores.destreza);
+    const heroInit = rollInitiative(dexMod);
+    const hero: Combatant = { id: "hero-" + character.id, name: character.name, side: "hero", currentHp: heroHp, maxHp: heroMaxHp, ac: effectiveArmorClass, initiative: heroInit.total, initiativeModifier: dexMod };
+    const rolledEnemies = enemies.map(enemy => ({ ...enemy, currentHp: enemy.maxHp, initiative: rollInitiative(enemy.initiativeModifier).total }));
+    const combatants = [hero, ...rolledEnemies].sort((a,b) => b.initiative-a.initiative || b.initiativeModifier-a.initiativeModifier);
+    const next: CombatEncounter = { active: true, round: 1, turnIndex: 0, actionUsed: false, combatants };
+    const log = "INICIATIVA: " + combatants.map(item => item.name + " " + item.initiative + " (modificador " + signed(item.initiativeModifier) + ")").join("; ") + ".";
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: next, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
+    setCombatTargetId(rolledEnemies[0]?.id ?? ""); setCombatWeaponId(equippedWeapons[0]?.id ?? ""); setPanel("combat"); setAiError("");
+    void narrateCombatOutcome("O encontro começou. A ordem de iniciativa é: " + combatants.map(item => item.name + " (" + item.initiative + ")").join(", ") + ".");
+  }
+
+  async function narrateCombatOutcome(outcome: string) {
+    if (!active || !aiVerified || !aiApiKey.trim()) { setAiError("O resultado foi salvo. Reconecte a API para o Mestre narrar as consequências."); return; }
+    setAiBusy(true); setAiError("");
+    try {
+      const history = active.messages.slice(-36).map(message => ({ role: message.role === "master" ? "assistant" as const : "user" as const, content: message.role === "roll" ? "[RESULTADO OFICIAL DO MOTOR]: " + message.text : message.text }));
+      const reply = await askAethoriaMaster({ config: aiConfig, apiKey: aiApiKey, character: active.character ?? null, campaignName: active.name, messages: [...history, { role: "user", content: "[RESULTADO OFICIAL DO COMBATE — não altere PV, CA, acerto ou dano; narre apenas as consequências]: " + outcome }] });
+      const parts = [reply.narration];
+      if (reply.suggestedActions.length) parts.push("Possibilidades (você pode agir de qualquer outra forma):\n" + reply.suggestedActions.map(action => "• " + action).join("\n"));
+      if (reply.check) parts.push("Teste solicitado: " + abilityLabel(reply.check.ability) + " (CD " + reply.check.dc + "). " + reply.check.reason);
+      setCampaigns(current => current.map(c => c.id === active.id ? { ...c, pendingCheck: reply.check, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "master", text: parts.join("\n\n") }] } : c));
+    } catch (error) {
+      setAiError(error instanceof Error ? "O resultado foi salvo, mas o Mestre não conseguiu narrar: " + error.message : "O resultado foi salvo, mas o Mestre não conseguiu narrar.");
+    } finally { setAiBusy(false); }
+  }
+
+  function performCombatAttack() {
+    if (!active?.character || !encounter?.active || encounter.actionUsed || currentCombatant?.side !== "hero" || active.pendingCheck || aiBusy) return;
+    const weapon = selectedCombatWeapon;
+    const target = encounter.combatants.find(item => item.id === selectedCombatTargetId && item.side === "enemy" && item.currentHp > 0);
+    if (!weapon?.damage || !target) { setAiError("Equipe uma arma com dano no Inventário e selecione um inimigo vivo."); return; }
+    const strMod = abilityModifier(active.character.scores.forca), dexMod = abilityModifier(active.character.scores.destreza);
+    const ability: AbilityKey = weapon.weaponAbility?.includes("Destreza") ? (weapon.weaponAbility.includes("ou") ? (dexMod > strMod ? "destreza" : "forca") : "destreza") : "forca";
+    const abilityMod = abilityModifier(active.character.scores[ability]);
+    const bonus = proficiencyBonus(active.character.level) + abilityMod;
+    const d20 = rollDie(20), attack = resolveAttack(d20, bonus, target.ac);
+    let remainingHp = target.currentHp, damageText = "";
+    if (attack.hit) {
+      const damage = rollDamage(weapon.damage, attack.critical, abilityMod);
+      remainingHp = Math.max(0, target.currentHp - damage.total);
+      damageText = " Dano: " + damage.dice.join(" + ") + " + modificadores " + signed(damage.flatBonus + damage.extraModifier) + " = " + damage.total + ".";
+    }
+    const combatants = encounter.combatants.map(item => item.id === target.id ? { ...item, currentHp: remainingHp } : item);
+    const defeated = combatants.filter(item => item.side === "enemy").every(item => item.currentHp <= 0);
+    const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: !defeated && (combatants.find(item => item.side === "hero")?.currentHp ?? 0) > 0 };
+    const log = "ATAQUE DO PERSONAGEM: " + active.character.name + " usa " + weapon.name + " contra " + target.name + ". d20 " + d20 + " + bônus " + signed(bonus) + " = " + attack.total + " contra CA " + target.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV restantes do alvo: " + remainingHp + "/" + target.maxHp + "." : "") + (defeated ? " Todos os inimigos foram derrotados." : "");
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
+    setAiError(""); void narrateCombatOutcome(log);
+  }
+
+  function performEnemyAttack() {
+    if (!active?.character || !encounter?.active || encounter.actionUsed || currentCombatant?.side !== "enemy" || active.pendingCheck || aiBusy) return;
+    const enemy = encounter.combatants.find(item => item.id === currentCombatant.id);
+    const hero = encounter.combatants.find(item => item.side === "hero");
+    if (!enemy || !hero || enemy.attackBonus === undefined || !enemy.damage) { setAiError("Este inimigo não tem bônus de ataque e dano cadastrados."); return; }
+    const d20 = rollDie(20), attack = resolveAttack(d20, enemy.attackBonus, hero.ac);
+    let heroHp = hero.currentHp, damageText = "";
+    if (attack.hit) {
+      const damage = rollDamage(enemy.damage, attack.critical);
+      heroHp = Math.max(0, hero.currentHp - damage.total);
+      damageText = " Dano: " + damage.dice.join(" + ") + " + bônus da expressão " + signed(damage.flatBonus) + " = " + damage.total + ".";
+    }
+    const combatants = encounter.combatants.map(item => item.side === "hero" ? { ...item, currentHp: heroHp } : item);
+    const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: heroHp > 0 && combatants.some(item => item.side === "enemy" && item.currentHp > 0) };
+    const log = "ATAQUE INIMIGO: " + enemy.name + " ataca " + hero.name + ". d20 " + d20 + " + bônus " + signed(enemy.attackBonus) + " = " + attack.total + " contra CA " + hero.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV do personagem: " + heroHp + "/" + hero.maxHp + "." : "") + (heroHp <= 0 ? " O personagem chegou a 0 PV." : "");
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, character: c.character ? { ...c.character, currentHp: heroHp } : c.character, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
+    setAiError(""); void narrateCombatOutcome(log);
+  }
+
+  function advanceCombatTurn() {
+    if (!active || !encounter?.active || aiBusy || active.pendingCheck) return;
+    const next = nextLivingTurn(encounter);
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: next, updatedAt: new Date().toISOString() } : c));
+    setAiError("");
+  }
+
+  function resetCombat() {
+    if (!active) return;
+    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: null, updatedAt: new Date().toISOString() } : c));
+    setCombatTargetId(""); setPanel("combat"); setAiError("");
+  }
+
   const nav = [
     { id: "journey" as const, label: "Jornada", icon: MessageCircle },
     { id: "character" as const, label: "Personagem", icon: UserRound },
     { id: "inventory" as const, label: "Inventário", icon: Backpack },
+    { id: "combat" as const, label: "Combate", icon: Swords },
     { id: "spells" as const, label: "Magias", icon: Sparkles },
     { id: "world" as const, label: "Mundo", icon: Map },
     { id: "settings" as const, label: "Ajustes", icon: Settings }
@@ -709,6 +841,53 @@ function App() {
           </section>
           <div className="inventory-finish"><div><strong>Preparação dos itens</strong><small>Revise armas, armaduras, escudo, suprimentos e moedas. Você poderá alterar tudo durante a campanha.</small></div><button className="primary-btn" onClick={finishPreparation} disabled={!active.character || !aiVerified || !(active.inventory ?? []).length}>Concluir e liberar o Mestre <Sparkles size={16}/></button></div><p className="inventory-footnote">Itens equipados com parâmetros defensivos atualizam a Classe de Armadura da ficha. Para armaduras, informe a CA-base e o limite de Destreza; para escudos ou outros bônus, use Bônus de CA. O Mestre ainda não altera o inventário automaticamente.</p>
         </div>) }
+
+        {panel === "combat" && <div className="combat-page">
+          {!active?.character ? <div className="placeholder-panel"><Swords size={30}/><h2>Combate</h2><p>Crie um personagem antes de iniciar um encontro.</p></div> : !encounter?.active ? <section className="combat-setup">
+            <div className="world-heading"><div><p className="eyebrow">MOTOR DE REGRAS · D&D 5e</p><h2>Preparar encontro</h2><p>Cadastre os dados dos inimigos com base na ficha ou na aventura. O aplicativo não inventa CA, PV ou bônus adversários.</p></div><span className="world-year">NÍVEL {active.character.level}</span></div>
+            {encounter?.combatants.some(item => item.side === "hero") && <div className="combat-result-note"><strong>Encontro anterior encerrado.</strong><span>Descarte-o antes de cadastrar outro.</span><button className="secondary-btn" onClick={resetCombat}>Novo encontro</button></div>}
+            {!encounter?.combatants.some(item => item.side === "hero") && <>
+            <div className="combat-form-grid">
+              <label className="field">Nome do inimigo<input value={combatEnemyName} onChange={e => setCombatEnemyName(e.target.value)} maxLength={50} placeholder="Ex.: Bandido"/></label>
+              <label className="field">Classe de Armadura<input type="number" min="1" max="40" value={combatEnemyAC} onChange={e => setCombatEnemyAC(e.target.value)}/></label>
+              <label className="field">Pontos de vida<input type="number" min="1" max="10000" value={combatEnemyHP} onChange={e => setCombatEnemyHP(e.target.value)}/></label>
+              <label className="field">Modificador de iniciativa<input type="number" min="-10" max="20" value={combatEnemyInitiative} onChange={e => setCombatEnemyInitiative(e.target.value)}/></label>
+              <label className="field">Bônus de ataque (opcional)<input type="number" min="-10" max="30" value={combatEnemyAttackBonus} onChange={e => setCombatEnemyAttackBonus(e.target.value)} placeholder="Ex.: +4"/></label>
+              <label className="field">Dano do ataque (opcional)<input value={combatEnemyDamage} onChange={e => setCombatEnemyDamage(e.target.value)} maxLength={24} placeholder="Ex.: 1d6+2"/></label>
+            </div>
+            <p className="combat-note">Bônus e dano inimigos precisam ser informados juntos. Sem esses dados, o inimigo entra na iniciativa, mas o ataque dele não será calculado automaticamente. No momento, a arma do personagem usa a primeira expressão de dano cadastrada; o modo versátil será acrescentado depois.</p>
+            <button className="secondary-btn" onClick={addCombatEnemy} disabled={!combatEnemyName.trim()}><Plus size={16}/> Adicionar inimigo</button>
+            <div className="combat-enemy-list">
+              <div className="inventory-section-title"><h3>Inimigos do encontro</h3><small>{(encounter?.combatants ?? []).filter(item => item.side === "enemy").length} cadastrado(s)</small></div>
+              {(encounter?.combatants ?? []).filter(item => item.side === "enemy").map(enemy => <article className="combatant-row" key={enemy.id}><div><strong>{enemy.name}</strong><small>CA {enemy.ac} · {enemy.maxHp} PV · iniciativa {signed(enemy.initiativeModifier)}{enemy.attackBonus !== undefined ? " · ataque " + signed(enemy.attackBonus) + " · dano " + enemy.damage : " · sem ataque automático"}</small></div><button className="remove-item-btn" onClick={() => removeCombatEnemy(enemy.id)} aria-label={"Remover " + enemy.name}><X size={15}/></button></article>)}
+              {!(encounter?.combatants ?? []).some(item => item.side === "enemy") && <p className="muted">Nenhum inimigo cadastrado.</p>}
+            </div>
+            <button className="primary-btn" onClick={startCombat} disabled={!(encounter?.combatants ?? []).some(item => item.side === "enemy") || aiBusy || !!active.pendingCheck}><Swords size={16}/> Rolar iniciativa e começar</button>
+            </>}
+          </section> : <div className="combat-active">
+            <div className="world-heading"><div><p className="eyebrow">ENCONTRO EM ANDAMENTO</p><h2>Combate · Rodada {encounter.round}</h2><p>Turno atual: <strong>{currentCombatant?.name ?? "—"}</strong></p></div><span className="world-year">{encounter.actionUsed ? "AÇÃO REALIZADA" : "AÇÃO DISPONÍVEL"}</span></div>
+            <section className="combat-order">
+              <div className="inventory-section-title"><h3>Ordem de iniciativa</h3><small>Maior resultado age primeiro</small></div>
+              {encounter.combatants.map((combatant,index) => <article className={index === encounter.turnIndex ? "combatant-row current" : "combatant-row"} key={combatant.id}>
+                <div><strong>{combatant.name}{combatant.side === "hero" ? " · Personagem" : ""}</strong><small>Iniciativa {combatant.initiative} · CA {combatant.ac} · {combatant.currentHp}/{combatant.maxHp} PV{combatant.currentHp <= 0 ? " · derrotado" : ""}</small></div><span className="combat-side">{combatant.currentHp <= 0 ? "0 PV" : index === encounter.turnIndex ? "Turno" : combatant.side === "hero" ? "Aliado" : "Inimigo"}</span>
+              </article>)}
+            </section>
+            {currentCombatant?.side === "hero" && <section className="combat-actions">
+              <h3>Turno de {active.character.name}</h3>
+              {equippedWeapons.length ? <>
+                <label className="field">Arma equipada<select value={selectedCombatWeapon?.id ?? ""} onChange={e => setCombatWeaponId(e.target.value)}>{equippedWeapons.map(weapon => <option key={weapon.id} value={weapon.id}>{weapon.name} · {weapon.damage}</option>)}</select></label>
+                <label className="field">Alvo<select value={selectedCombatTargetId} onChange={e => setCombatTargetId(e.target.value)}>{livingCombatEnemies.map(enemy => <option key={enemy.id} value={enemy.id}>{enemy.name} · CA {enemy.ac} · {enemy.currentHp} PV</option>)}</select></label>
+                {selectedCombatWeapon && <p className="combat-note">Ataque: d20 + proficiência (+{proficiencyBonus(active.character.level)}) + modificador de {selectedCombatWeapon.weaponAbility?.includes("Destreza") ? "Destreza ou Força" : "Força"}. No crítico, os dados da arma são dobrados.</p>}
+                <button className="primary-btn" onClick={performCombatAttack} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck || !selectedCombatTargetId}><Swords size={16}/> Atacar</button>
+              </> : <p className="muted">Nenhuma arma equipada com dados de dano. Equipe uma arma no Inventário para atacar pelo motor.</p>}
+            </section>}
+            {currentCombatant?.side === "enemy" && <section className="combat-actions"><h3>Turno de {currentCombatant.name}</h3><p className="combat-note">O ataque automático usa apenas os valores cadastrados para este inimigo.</p><button className="primary-btn" onClick={performEnemyAttack} disabled={encounter.actionUsed || aiBusy || !!active.pendingCheck || currentCombatant.attackBonus === undefined || !currentCombatant.damage}><Swords size={16}/> Resolver ataque inimigo</button></section>}
+            <div className="combat-turn-actions"><button className="secondary-btn" onClick={advanceCombatTurn} disabled={aiBusy || !!active.pendingCheck}>Encerrar turno</button><button className="secondary-btn" onClick={resetCombat} disabled={aiBusy}>Encerrar encontro</button></div>
+            {active.pendingCheck && <p className="combat-note">O Mestre solicitou um teste pendente. Resolva-o na Jornada antes de continuar o combate.</p>}
+          </div>}
+          {aiError && <p className="composer-error">{aiError}</p>}
+          {aiNotice && <p className="settings-success">{aiNotice}</p>}
+        </div>}
         {panel === "spells" && <div className="spells-page">{!active.character ? <div className="placeholder-panel"><Sparkles size={30}/><h2>Grimório</h2><p>Crie um personagem para consultar e preparar magias.</p></div> : <><div className="world-heading"><div><p className="eyebrow">A TRAMA · CONJURAÇÃO</p><h2>Grimório e magias</h2><p>Aprenda apenas magias compatíveis com sua classe e nível. Truques não consomem espaços; magias de círculo consomem espaços ao conjurar.</p></div><span className="world-year">NÍVEL {active.character.level}</span></div><div className="spell-stats"><div><span>ATRIBUTO DE CONJURAÇÃO</span><strong>{spellcastingAbility(active.character.className) ? abilityLabel(spellcastingAbility(active.character.className)!) : "Sem conjuração"}</strong></div><div><span>CD DE MAGIA</span><strong>{spellcastingAbility(active.character.className) ? 8 + proficiencyBonus(active.character.level) + abilityModifier(active.character.scores[spellcastingAbility(active.character.className)!]) : "—"}</strong></div><div><span>BÔNUS DE ATAQUE</span><strong>{spellcastingAbility(active.character.className) ? signed(proficiencyBonus(active.character.level) + abilityModifier(active.character.scores[spellcastingAbility(active.character.className)!])) : "—"}</strong></div></div>{!spellcastingAbility(active.character.className) && <p className="composer-error">Esta classe ainda não possui conjuração no nível atual. Multiclasse e subclasses serão adicionadas em etapa posterior.</p>}<section className="spell-section"><div className="inventory-section-title"><h3>Minhas magias</h3><small>{(active.spellbook ?? []).length} conhecidas/preparadas</small></div>{!(active.spellbook ?? []).length ? <p className="muted">Nenhuma magia adicionada. Escolha no catálogo abaixo.</p> : <div className="spell-list">{(active.spellbook ?? []).map(id => SPELLS.find(s => s.id === id)).filter(Boolean).map(spell => {const item=spell!;const used=active.spellSlotsUsed?.[String(item.level)] ?? 0;const slots=spellSlots(active.character!.className,active.character!.level,item.level);return <article className="spell-card" key={item.id}><div><span className="world-category">{item.level===0?"TRUQUE":`CÍRCULO ${item.level}`} · {item.school}</span><h3>{item.name}</h3><p>{item.description}</p><small>{item.castingTime} · {item.range}{item.concentration?" · Concentração":""}</small></div><button className="secondary-btn" onClick={()=>void castSpell(item.id)} disabled={!spellcastingAbility(active.character!.className)||(item.level>0&&used>=slots)}>Conjurar {item.level>0?`(${Math.max(0,slots-used)}/${slots})`:""}</button></article>;})}</div>}</section><section className="spell-section"><div className="inventory-section-title"><h3>Catálogo compatível</h3><small>Magias iniciais de referência D&D 5e</small></div><div className="spell-list">{SPELLS.filter(s=>canLearnSpell(active.character!.className,active.character!.level,s)&&!(active.spellbook??[]).includes(s.id)).map(spell=><article className="spell-card" key={spell.id}><div><span className="world-category">{spell.level===0?"TRUQUE":`CÍRCULO ${spell.level}`} · {spell.school}</span><h3>{spell.name}</h3><p>{spell.description}</p><small>{spell.castingTime} · {spell.range}{spell.concentration?" · Concentração":""}</small></div><button className="secondary-btn" onClick={()=>learnSpell(spell.id)}>Aprender</button></article>)}</div></section><label className="field">Alvo ou intenção da conjuração<input value={spellTarget} onChange={e=>setSpellTarget(e.target.value)} placeholder="Ex.: o guarda ferido diante de mim"/></label><p className="inventory-footnote">Este grimório controla aprendizado e gasto de espaços. Dano, cura, salvaguardas, concentração e componentes ainda não são resolvidos automaticamente pelo motor de combate. A recuperação de espaços por descanso também será automatizada em etapa posterior.</p></>}</div>}
         {panel === "world" && <div className="world-page">
           <div className="world-heading"><div><p className="eyebrow">COMPÊNDIO · ERA DAS FRONTEIRAS</p><h2>O mundo de Aethoria</h2><p>Conhecimento geral sobre terras, povos, história e forças que moldam os reinos. Seu personagem só conhece aquilo que descobriu em jogo.</p></div><span className="world-year">8.417 E.R.</span></div>
