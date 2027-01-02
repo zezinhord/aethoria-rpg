@@ -31,10 +31,16 @@ const PROVIDER_URLS: Record<Exclude<AIProvider, "gemini">, string> = {
   openrouter: "https://openrouter.ai/api/v1/chat/completions"
 };
 
-function systemPrompt(character: Character | null, campaignName: string): string {
+function systemPrompt(character: Character | null, campaignName: string, characterBackstory = "", playerObjective = ""): string {
   const identity = character
     ? `Protagonista: ${character.name}; espécie: ${character.species}; classe: ${character.className}; antecedente: ${character.background}; nível: ${character.level}. Atributos atuais: FOR ${character.scores.forca}, DES ${character.scores.destreza}, CON ${character.scores.constituicao}, INT ${character.scores.inteligencia}, SAB ${character.scores.sabedoria}, CAR ${character.scores.carisma}. Não invente outros valores de ficha.`
     : "O protagonista ainda não foi criado. Não presuma nome, espécie, classe ou atributos.";
+
+  const playerContext = `HISTÓRIA DO PERSONAGEM, INFORMADA PELO JOGADOR:
+${characterBackstory.trim() || "Ainda não informada."}
+
+INTENÇÃO E OBJETIVOS DO JOGADOR:
+${playerObjective.trim() || "Ainda não informados."}`;
 
   return `Você é o Mestre de Jogo de Aethoria, um RPG solo em português brasileiro que combina fantasia épica, fantasia sombria e medievalismo realista. Conduza a campanha "${campaignName}" com coerência, imaginação, consequência e respeito às regras.
 
@@ -81,6 +87,13 @@ AUTORIDADE DAS REGRAS
 
 CONTEXTO DO PERSONAGEM
 ${identity}
+
+HISTÓRIA E DIREÇÃO DA CAMPANHA DEFINIDAS PELO JOGADOR
+${playerContext}
+- Trate a história e os objetivos acima como contexto canônico informado pelo jogador, sem acrescentar detalhes biográficos como se fossem fatos confirmados.
+- Use essas informações para dar continuidade à motivação do personagem, construir oportunidades, relações, conflitos e cenas coerentes. Mantenha a continuidade nas respostas futuras.
+- O objetivo do jogador é uma direção, não um resultado garantido. O mundo mantém autonomia e pode apresentar custos, obstáculos, alternativas e consequências plausíveis.
+- Nunca force o personagem a aceitar uma missão ou seguir um destino que o jogador não escolheu. O jogador pode mudar de objetivo durante a campanha.
 
 PROGRESSÃO E MAGIA
 - O nível, experiência, pontos de vida, espaços de magia, magias conhecidas e inventário são controlados pelo aplicativo. Nunca conceda XP, suba nível, recupere PV, gaste espaços ou adicione magias por conta própria.
@@ -253,12 +266,14 @@ export async function askAethoriaMaster(input: {
   apiKey: string;
   character: Character | null;
   campaignName: string;
+  characterBackstory?: string;
+  playerObjective?: string;
   messages: MasterChatMessage[];
 }): Promise<MasterReply> {
   if (!input.apiKey.trim()) throw new Error("Informe uma chave de API nas configurações.");
   if (!input.config.model.trim()) throw new Error("Informe o identificador do modelo nas configurações.");
   if (!input.messages.length) throw new Error("Não há mensagem para enviar ao Mestre.");
-  const system = systemPrompt(input.character, input.campaignName);
+  const system = systemPrompt(input.character, input.campaignName, input.characterBackstory ?? "", input.playerObjective ?? "");
   const raw = input.config.provider === "gemini"
     ? await requestGemini(input.config, input.apiKey.trim(), input.messages, system)
     : await requestOpenAICompatible(input.config.provider, input.config, input.apiKey.trim(), input.messages, system);
