@@ -13,7 +13,7 @@ import { grantExperience, initialHitPoints, proficiencyBonus, xpProgress } from 
 import { SPELLS, canLearnSpell, spellSlots, spellcastingAbility } from "./game/spells";
 import { createSceneIllustration, loadSceneIllustration } from "./game/illustration";
 import { applyShortRest, applyLongRest, hitDieSize } from "./game/rest";
-import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage, scaleDamageExpression, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
+import { rollDie, rollInitiative, resolveAttack, resolveSavingThrow, rollDamage, scaleDamageExpression, resolveDeathSavingThrow, nextLivingTurn, type CombatEncounter, type Combatant } from "./game/combat";
 
 type InventoryItem = { id: string; name: string; category: string; quantity: number; weight: number; description: string; equipped: boolean; armorBase?: number; dexCap?: number; acBonus?: number; damage?: string; weaponAbility?: string; properties?: string };
 type Currency = { pc: number; pp: number; po: number };
@@ -162,6 +162,7 @@ function App() {
   const selectedCombatTargetId = livingCombatEnemies.some(combatant => combatant.id === combatTargetId) ? combatTargetId : (livingCombatEnemies[0]?.id ?? "");
   const equippedWeapons = inventoryItems.filter(item => item.category === "Arma" && item.equipped && !!item.damage && item.quantity > 0);
   const selectedCombatWeapon = equippedWeapons.find(item => item.id === combatWeaponId) ?? equippedWeapons[0] ?? null;
+  const availableHealingPotions = inventoryItems.filter(item => item.name.toLocaleLowerCase().includes("poção de cura") && item.quantity > 0);
   const combatSpells = (active?.spellbook ?? []).map(id => SPELLS.find(spell => spell.id === id)).filter((spell): spell is NonNullable<typeof spell> => !!spell?.combatEffect && spell.castingTime !== "Reação");
   const selectedCombatSpell = combatSpells.find(spell => spell.id === combatSpellId) ?? combatSpells[0] ?? null;
   const selectedSpellIsBonusAction = !!selectedCombatSpell?.castingTime.toLocaleLowerCase().includes("bônus");
@@ -655,7 +656,7 @@ function App() {
     const heroMaxHp = character.maxHp ?? initialHitPoints(character);
     const dexMod = abilityModifier(character.scores.destreza);
     const heroInit = rollInitiative(dexMod);
-    const hero: Combatant = { id: "hero-" + character.id, name: character.name, side: "hero", currentHp: heroHp, maxHp: heroMaxHp, ac: effectiveArmorClass, initiative: heroInit.total, initiativeModifier: dexMod, initiativeDie: heroInit.die };
+    const hero: Combatant = { id: "hero-" + character.id, name: character.name, side: "hero", currentHp: heroHp, maxHp: heroMaxHp, ac: effectiveArmorClass, initiative: heroInit.total, initiativeModifier: dexMod, initiativeDie: heroInit.die, dying: false, stable: false, dead: false };
     const rolledEnemies = enemies.map(enemy => { const roll = rollInitiative(enemy.initiativeModifier); return { ...enemy, currentHp: enemy.maxHp, initiative: roll.total, initiativeDie: roll.die }; });
     const combatants = [hero, ...rolledEnemies].sort((a,b) => b.initiative-a.initiative || b.initiativeModifier-a.initiativeModifier);
     const next: CombatEncounter = { active: true, round: 1, turnIndex: 0, actionUsed: false, combatants };
@@ -681,7 +682,7 @@ function App() {
   }
 
   function performCombatAttack() {
-    if (!active?.character || !encounter?.active || encounter.actionUsed || currentCombatant?.side !== "hero" || active.pendingCheck || aiBusy) return;
+    if (!active?.character || !encounter?.active || encounter.actionUsed || currentCombatant?.side !== "hero" || currentCombatant.currentHp <= 0 || active.pendingCheck || aiBusy) return;
     const weapon = selectedCombatWeapon;
     const target = encounter.combatants.find(item => item.id === selectedCombatTargetId && item.side === "enemy" && item.currentHp > 0);
     if (!weapon?.damage || !target) { setAiError("Equipe uma arma com dano no Inventário e selecione um inimigo vivo."); return; }
@@ -712,21 +713,103 @@ function App() {
     const hero = encounter.combatants.find(item => item.side === "hero");
     if (!enemy || !hero || enemy.attackBonus === undefined || !enemy.damage) { setAiError("Este inimigo não tem bônus de ataque e dano cadastrados."); return; }
     const d20 = rollDie(20), attack = resolveAttack(d20, enemy.attackBonus, hero.ac);
-    let heroHp = hero.currentHp, damageText = "";
+    let heroHp = hero.currentHp;
+    let deathSaves = active.character.deathSaves ?? { successes: 0, failures: 0, stable: false, dead: false };
+    let dying = !!hero.dying, stable = !!hero.stable, dead = !!hero.dead;
+    let damageText = "";
     if (attack.hit) {
-      const damage = rollDamage(enemy.damage, attack.critical);
-      heroHp = Math.max(0, hero.currentHp - damage.total);
-      damageText = " Dano: " + damage.dice.join(" + ") + " + bônus da expressão " + signed(damage.flatBonus) + " = " + damage.total + ".";
+      if (hero.currentHp > 0) {
+        const damage = rollDamage(enemy.damage, attack.critical);
+        heroHp = Math.max(0, hero.currentHp - damage.total);
+        damageText = " Dano: " + damage.dice.join(" + ") + " + bônus da expressão " + signed(damage.flatBonus) + " = " + damage.total + ".";
+        if (heroHp === 0) {
+          deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
+          dying = true; stable = false; dead = false;
+          damageText += " O personagem caiu inconsciente e começou a fazer salvaguardas contra a morte.";
+        }
+      } else if (hero.dying || hero.stable) {
+        const addedFailures = attack.critical ? 2 : 1;
+        const failures = deathSaves.failures + addedFailures;
+        deathSaves = { ...deathSaves, failures, stable: false, dead: failures >= 3 };
+        dying = failures < 3; stable = false; dead = failures >= 3;
+        damageText = " O personagem caído sofreu " + addedFailures + " falha(s) em salvaguarda contra a morte" + (dead ? " e morreu." : ".");
+      }
     }
-    const combatants = encounter.combatants.map(item => item.side === "hero" ? { ...item, currentHp: heroHp } : item);
-    const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: heroHp > 0 && combatants.some(item => item.side === "enemy" && item.currentHp > 0) };
-    const log = "ATAQUE INIMIGO: " + enemy.name + " ataca " + hero.name + ". d20 " + d20 + " + bônus " + signed(enemy.attackBonus) + " = " + attack.total + " contra CA " + hero.ac + ". " + (attack.naturalOne ? "FALHA CRÍTICA (1 natural)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + (attack.hit ? damageText + " PV do personagem: " + heroHp + "/" + hero.maxHp + "." : "") + (heroHp <= 0 ? " O personagem chegou a 0 PV." : "");
-    setCampaigns(current => current.map(c => c.id === active.id ? { ...c, combat: updated, character: c.character ? { ...c.character, currentHp: heroHp } : c.character, updatedAt: new Date().toISOString(), messages: [...c.messages, { role: "roll", text: log }] } : c));
+    const combatants = encounter.combatants.map(item => item.side === "hero" ? { ...item, currentHp: heroHp, dying, stable, dead } : item);
+    const enemiesRemain = combatants.some(item => item.side === "enemy" && item.currentHp > 0);
+    const updated: CombatEncounter = { ...encounter, combatants, actionUsed: true, active: !dead && enemiesRemain };
+    const log = "ATAQUE INIMIGO: " + enemy.name + " ataca " + hero.name + ". d20 " + d20 + " + bônus " + signed(enemy.attackBonus) + " = " + attack.total + " contra CA " + hero.ac + ". " + (attack.naturalOne ? "FALHA NATURAL (1)." : attack.critical ? "ACERTO CRÍTICO (20 natural)." : attack.hit ? "ACERTO." : "ERRO.") + damageText + (heroHp > 0 ? " PV do personagem: " + heroHp + "/" + hero.maxHp + "." : heroHp === 0 ? " PV do personagem: 0." : "");
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c, combat: updated,
+      character: c.character ? { ...c.character, currentHp: heroHp, deathSaves } : c.character,
+      updatedAt: new Date().toISOString(),
+      messages: [...c.messages, { role: "roll", text: log }]
+    } : c));
     setAiError(""); void narrateCombatOutcome(log);
   }
 
+  function performDeathSave() {
+    if (!active?.character || !encounter?.active || currentCombatant?.side !== "hero" || currentCombatant.currentHp > 0 || !currentCombatant.dying || encounter.actionUsed || aiBusy || active.pendingCheck) return;
+    const previous = active.character.deathSaves ?? { successes: 0, failures: 0, stable: false, dead: false };
+    const result = resolveDeathSavingThrow(rollDie(20), previous);
+    const heroHp = result.regainedConsciousness ? 1 : 0;
+    const dying = !result.regainedConsciousness && !result.state.stable && !result.state.dead;
+    const combatants = encounter.combatants.map(item => item.side === "hero" ? {
+      ...item, currentHp: heroHp, dying, stable: result.state.stable, dead: result.state.dead
+    } : item);
+    const enemiesRemain = combatants.some(item => item.side === "enemy" && item.currentHp > 0);
+    const updated: CombatEncounter = {
+      ...encounter, combatants,
+      actionUsed: !result.regainedConsciousness,
+      bonusActionUsed: !result.regainedConsciousness && (encounter.bonusActionUsed ?? false),
+      active: !result.state.dead && enemiesRemain
+    };
+    const outcome = result.regainedConsciousness
+      ? "20 natural: o personagem recuperou 1 PV e recobrou a consciência."
+      : result.state.dead
+        ? "A terceira falha foi acumulada. O personagem morreu."
+        : result.state.stable
+          ? "A terceira salvaguarda bem-sucedida estabilizou o personagem. Ele permanece inconsciente com 0 PV."
+          : result.d20 >= 10
+            ? "Salvaguarda bem-sucedida. Sucessos: " + result.state.successes + "/3; falhas: " + result.state.failures + "/3."
+            : "Salvaguarda fracassada. Sucessos: " + result.state.successes + "/3; falhas: " + result.state.failures + "/3.";
+    const log = "SALVAGUARDA CONTRA A MORTE: d20 " + result.d20 + ". " + outcome;
+    setCampaigns(current => current.map(c => c.id === active.id ? {
+      ...c, combat: updated,
+      character: c.character ? { ...c.character, currentHp: heroHp, deathSaves: result.state } : c.character,
+      updatedAt: new Date().toISOString(),
+      messages: [...c.messages, { role: "roll", text: log }]
+    } : c));
+    setAiError(""); setAiNotice(outcome);
+    void narrateCombatOutcome(log);
+  }
+
+  function useCombatHealingPotion() {
+    if (!active?.character || !encounter?.active || currentCombatant?.side !== "hero" || currentCombatant.currentHp <= 0 || encounter.actionUsed || aiBusy || active.pendingCheck) return;
+    const potion = availableHealingPotions[0];
+    if (!potion) { setAiError("Não há poção de cura disponível no inventário."); return; }
+    const dice = [rollDie(4),rollDie(4)];
+    const healed = dice[0]+dice[1]+2;
+    const hero = encounter.combatants.find(item=>item.side==="hero");
+    if(!hero)return;
+    const newHp = Math.min(hero.maxHp,hero.currentHp+healed);
+    const actual = newHp-hero.currentHp;
+    const combatants = encounter.combatants.map(item=>item.side==="hero"?{...item,currentHp:newHp,dying:false,stable:false,dead:false}:item);
+    const updated: CombatEncounter = {...encounter,combatants,actionUsed:true};
+    const log = "POÇÃO DE CURA EM COMBATE: 2d4 + 2 = "+dice[0]+" + "+dice[1]+" + 2 = "+healed+". Recuperação efetiva: "+actual+" PV; atuais "+newHp+"/"+hero.maxHp+". Ação principal consumida.";
+    setCampaigns(current=>current.map(c=>c.id===active.id?{
+      ...c,combat:updated,
+      character:c.character?{...c.character,currentHp:newHp,deathSaves:{successes:0,failures:0,stable:false,dead:false}}:c.character,
+      inventory:(c.inventory??[]).map(item=>item.id===potion.id?{...item,quantity:item.quantity-1}:item).filter(item=>item.quantity>0),
+      updatedAt:new Date().toISOString(),
+      messages:[...c.messages,{role:"roll",text:log}]
+    }:c));
+    setAiError("");setAiNotice("Poção consumida; ação principal utilizada. Recuperação: "+actual+" PV.");
+    void narrateCombatOutcome(log);
+  }
+
   function castCombatSpell() {
-    if (!active?.character || !encounter?.active || currentCombatant?.side !== "hero" || aiBusy || active.pendingCheck) return;
+    if (!active?.character || !encounter?.active || currentCombatant?.side !== "hero" || currentCombatant.currentHp <= 0 || aiBusy || active.pendingCheck) return;
     const spell = selectedCombatSpell;
     const effect = spell?.combatEffect;
     if (!spell || !effect) return;
